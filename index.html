@@ -126,7 +126,12 @@ main section.on{display:block}
 
 <section id="ias">
   <h2>IAs cadastradas</h2>
-  <p class="mut">A primeira da lista é a <b>autora</b>; as demais revisam nessa ordem. Use as setas para mudar a ordem.</p>
+  <div class="grid2">
+    <div><label for="grupo">IAs por execução (rodízio)</label><input id="grupo" type="number" min="0" max="15" value="5"></div>
+    <div><p class="mut" style="margin-top:36px">Use 0 para usar todas as ativas sempre.</p></div>
+  </div>
+  <p class="mut" id="grupoInfo"></p>
+  <p class="mut">Cada execução usa um grupo: primeiro as IAs marcadas <b>Sempre</b>, depois as próximas do <b>Rodízio</b>, até completar o número acima. As <b>Inopinadas</b> entram por sorteio, no fim do grupo, como auditoras. A primeira do grupo é a <b>autora</b>; a ordem segue a lista (use as setas). Uma IA que estoura a cota fica em pausa e sai do rodízio por um tempo.</p>
   <div class="note">Mantenha o app aberto enquanto a cadeia roda: se você trocar de app por muito tempo, o celular pode pausar a execução. No modo Manual, pode trocar à vontade.</div>
   <div class="note">As chaves ficam salvas só neste navegador, no seu aparelho. Não use em computador compartilhado.</div>
   <div id="listaIAs"></div>
@@ -134,6 +139,7 @@ main section.on{display:block}
     <select id="preset" style="max-width:360px"></select>
     <button class="pri" id="btnAdd">Adicionar</button>
   </div>
+  <p class="mut" id="presetObs"></p>
   <p class="mut">Os nomes de modelo mudam com frequência. Se der erro de "modelo não encontrado", confira o nome no site do provedor. No OpenRouter, qualquer modelo com <code>:free</code> no final é grátis, mas todos os grátis da mesma conta dividem uma cota de cerca de 50 pedidos por dia. Use "Testar" para conferir cada IA: se o modelo tiver sumido, o app escolhe outro disponível sozinho. "Modelos" mostra a lista completa da sua conta.</p>
 </section>
 
@@ -489,18 +495,42 @@ const store = {
 };
 
 /* ---------- Provedores ---------- */
+const OR = 'https://openrouter.ai/api/v1', OVH = 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1', GQ = 'https://api.groq.com/openai/v1';
 const PRESETS = [
-  {id:'gemini', nome:'Gemini (grátis)', tipo:'gemini', url:'', modelo:'', link:'https://aistudio.google.com/apikey'},
-  {id:'or-free', nome:'OpenRouter automático (grátis)', tipo:'openai', url:'https://openrouter.ai/api/v1', modelo:'openrouter/free', link:'https://openrouter.ai/keys'},
-  {id:'or-glm', nome:'GLM via OpenRouter (grátis)', tipo:'openai', url:'https://openrouter.ai/api/v1', modelo:'z-ai/glm-5.3:free', link:'https://openrouter.ai/keys'},
-  {id:'or-nemotron', nome:'Nemotron via OpenRouter (grátis)', tipo:'openai', url:'https://openrouter.ai/api/v1', modelo:'nvidia/nemotron-3-ultra-550b-a55b:free', link:'https://openrouter.ai/keys'},
-  {id:'or-gemma', nome:'Gemma via OpenRouter (grátis)', tipo:'openai', url:'https://openrouter.ai/api/v1', modelo:'google/gemma-4-31b-it:free', link:'https://openrouter.ai/keys'},
-  {id:'groq', nome:'Groq (grátis)', tipo:'openai', url:'https://api.groq.com/openai/v1', modelo:'', link:'https://console.groq.com/keys'},
-  {id:'deepseek', nome:'DeepSeek oficial (pago, barato)', tipo:'openai', url:'https://api.deepseek.com', modelo:'deepseek-chat', link:'https://platform.deepseek.com/api_keys'},
-  {id:'openai', nome:'ChatGPT pela API (pago)', tipo:'openai', url:'https://api.openai.com/v1', modelo:'', link:'https://platform.openai.com/api-keys'},
-  {id:'claude', nome:'Claude pela API (pago)', tipo:'anthropic', url:'https://api.anthropic.com', modelo:'claude-sonnet-5-5', link:'https://console.anthropic.com/settings/keys'},
-  {id:'manual', nome:'Manual: copiar e colar (ChatGPT, Claude, Muse pelo site)', tipo:'manual', url:'', modelo:'', link:''},
-  {id:'custom', nome:'Personalizada (compatível com OpenAI)', tipo:'openai', url:'', modelo:'', link:''}
+  {g:'Grátis, com chave', id:'gemini', nome:'Gemini (Google AI Studio)', tipo:'gemini', modelo:'', link:'https://aistudio.google.com/apikey', obs:'Cada modelo Gemini tem cota própria: cadastre 2 ou 3 modelos diferentes com a mesma chave.'},
+  {g:'Grátis, com chave', id:'groq', nome:'Groq', tipo:'openai', url:GQ, modelo:'', link:'https://console.groq.com/keys', obs:'Cota de cerca de 1.000 pedidos por dia POR MODELO: cadastre vários modelos com a mesma chave.'},
+  {g:'Grátis, com chave', id:'groq-oss', nome:'Groq GPT-OSS 120B', tipo:'openai', url:GQ, modelo:'openai/gpt-oss-120b', link:'https://console.groq.com/keys'},
+  {g:'Grátis, com chave', id:'or-free', nome:'OpenRouter automático', tipo:'openai', url:OR, modelo:'openrouter/free', link:'https://openrouter.ai/keys', obs:'Todos os modelos grátis do OpenRouter dividem a mesma cota: 50 pedidos por dia, ou 1.000 depois de comprar US$ 10 uma vez.'},
+  {g:'Grátis, com chave', id:'or-glm', nome:'GLM via OpenRouter', tipo:'openai', url:OR, modelo:'z-ai/glm-5.3:free', link:'https://openrouter.ai/keys'},
+  {g:'Grátis, com chave', id:'or-nemotron', nome:'Nemotron via OpenRouter', tipo:'openai', url:OR, modelo:'nvidia/nemotron-3-ultra-550b-a55b:free', link:'https://openrouter.ai/keys'},
+  {g:'Grátis, com chave', id:'or-gemma', nome:'Gemma via OpenRouter', tipo:'openai', url:OR, modelo:'google/gemma-4-31b-it:free', link:'https://openrouter.ai/keys'},
+  {g:'Grátis, com chave', id:'requesty', nome:'Requesty', tipo:'openai', url:'https://router.requesty.ai/v1', modelo:'', link:'https://app.requesty.ai/api-keys', obs:'Cerca de 200 pedidos por dia nos modelos de preço zero. Use "Modelos" e escolha um gratuito.'},
+  {g:'Grátis, com chave', id:'llm7', nome:'LLM7', tipo:'openai', url:'https://api.llm7.io/v1', modelo:'', link:'https://token.llm7.io', obs:'Chave gratuita.'},
+  {g:'Grátis, com chave', id:'modelscope', nome:'ModelScope (Qwen, DeepSeek)', tipo:'openai', url:'https://api-inference.modelscope.cn/v1', modelo:'', link:'https://modelscope.cn/my/myaccesstoken', obs:'Cerca de 2.000 chamadas por dia no total.'},
+  {g:'Grátis, com chave', id:'aion', nome:'Aion Labs', tipo:'openai', url:'https://api.aionlabs.ai/v1', modelo:'', link:'https://www.aionlabs.ai', obs:'Cerca de 20 mil tokens por dia.'},
+  {g:'Grátis, com chave', id:'cohere', nome:'Cohere (chave de teste)', tipo:'openai', url:'https://api.cohere.ai/compatibility/v1', modelo:'', link:'https://dashboard.cohere.com/api-keys', obs:'Chave de teste: 1.000 chamadas por mês.'},
+  {g:'Grátis, com chave', id:'experiential', nome:'Experiential Labs', tipo:'openai', url:'https://api.experientiallabs.ai/v1', modelo:'', link:'https://www.experientiallabs.ai', obs:'Pede verificação de US$ 1 no cartão.'},
+  {g:'Grátis, sem chave', id:'kilo', nome:'Kilo Gateway (sem chave)', tipo:'openai', url:'https://api.kilo.ai/api/openrouter', modelo:'kilo-auto/free', semChave:true, link:'', obs:'Funciona sem chave, com limite de cerca de 200 pedidos por hora.'},
+  {g:'Grátis, sem chave', id:'ovh-oss', nome:'OVHcloud GPT-OSS 120B (sem chave)', tipo:'openai', url:OVH, modelo:'gpt-oss-120b', semChave:true, link:''},
+  {g:'Grátis, sem chave', id:'ovh-ds', nome:'OVHcloud DeepSeek (sem chave)', tipo:'openai', url:OVH, modelo:'DeepSeek-V4.1-Flash-1017', semChave:true, link:''},
+  {g:'Grátis, sem chave', id:'ovh-qwen', nome:'OVHcloud Qwen 397B (sem chave)', tipo:'openai', url:OVH, modelo:'Qwen3.5-397B-A17B', semChave:true, link:''},
+  {g:'Grátis, sem chave', id:'ovh-llama', nome:'OVHcloud Llama 70B (sem chave)', tipo:'openai', url:OVH, modelo:'Meta-Llama-3_3-70B-Instruct', semChave:true, link:''},
+  {g:'Grátis, sem chave', id:'ovh-mistral', nome:'OVHcloud Mistral Small (sem chave)', tipo:'openai', url:OVH, modelo:'Mistral-Small-3.2-24B-Instruct-2506', semChave:true, link:''},
+  {g:'Créditos de teste (acabam)', id:'alibaba', nome:'Alibaba Qwen', tipo:'openai', url:'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', modelo:'', link:'https://modelstudio.console.alibabacloud.com', obs:'Cerca de 1 milhão de tokens por modelo, por 90 dias.'},
+  {g:'Créditos de teste (acabam)', id:'together', nome:'Together AI', tipo:'openai', url:'https://api.together.xyz/v1', modelo:'', link:'https://api.together.ai/settings/api-keys'},
+  {g:'Créditos de teste (acabam)', id:'deepinfra', nome:'DeepInfra', tipo:'openai', url:'https://api.deepinfra.com/v1/openai', modelo:'', link:'https://deepinfra.com/dash/api_keys'},
+  {g:'Créditos de teste (acabam)', id:'novita', nome:'Novita AI', tipo:'openai', url:'https://api.novita.ai/v3/openai', modelo:'', link:'https://novita.ai/settings/key-management'},
+  {g:'Créditos de teste (acabam)', id:'nebius', nome:'Nebius', tipo:'openai', url:'https://api.studio.nebius.com/v1', modelo:'', link:'https://studio.nebius.com'},
+  {g:'Créditos de teste (acabam)', id:'fireworks', nome:'Fireworks AI', tipo:'openai', url:'https://api.fireworks.ai/inference/v1', modelo:'', link:'https://fireworks.ai/account/api-keys'},
+  {g:'Créditos de teste (acabam)', id:'siliconflow', nome:'SiliconFlow', tipo:'openai', url:'https://api.siliconflow.com/v1', modelo:'', link:'https://cloud.siliconflow.com/account/ak'},
+  {g:'Pagas', id:'claude', nome:'Claude (API)', tipo:'anthropic', url:'https://api.anthropic.com', modelo:'claude-sonnet-5-5', link:'https://console.anthropic.com/settings/keys'},
+  {g:'Pagas', id:'openai', nome:'ChatGPT (API)', tipo:'openai', url:'https://api.openai.com/v1', modelo:'', link:'https://platform.openai.com/api-keys'},
+  {g:'Pagas', id:'deepseek', nome:'DeepSeek oficial', tipo:'openai', url:'https://api.deepseek.com', modelo:'deepseek-chat', link:'https://platform.deepseek.com/api_keys'},
+  {g:'Pagas', id:'xai', nome:'Grok (xAI)', tipo:'openai', url:'https://api.x.ai/v1', modelo:'', link:'https://console.x.ai'},
+  {g:'Pagas', id:'moonshot', nome:'Kimi (Moonshot)', tipo:'openai', url:'https://api.moonshot.ai/v1', modelo:'', link:'https://platform.moonshot.ai/console/api-keys'},
+  {g:'Pagas', id:'mistral', nome:'Mistral', tipo:'openai', url:'https://api.mistral.ai/v1', modelo:'', link:'https://console.mistral.ai/api-keys'},
+  {g:'Outras', id:'manual', nome:'Manual: copiar e colar (ChatGPT, Claude, Muse pelo site)', tipo:'manual', url:'', modelo:'', link:''},
+  {g:'Outras', id:'custom', nome:'Personalizada (compatível com OpenAI)', tipo:'openai', url:'', modelo:'', link:''}
 ];
 const TIPOS = {openai:'Compatível com OpenAI', gemini:'Google Gemini', anthropic:'Anthropic (Claude)', manual:'Manual (copiar e colar)'};
 
@@ -521,7 +551,7 @@ async function http(url, opts){
 }
 const chaveDe = ai => String(ai.chave || '').trim();
 async function listModels(ai){
-  const k = chaveDe(ai); if (!k) throw new Error('Cole a chave primeiro');
+  const k = chaveDe(ai); if (!k && !ai.semChave) throw new Error('Cole a chave primeiro');
   if (ai.tipo === 'gemini') {
     const d = await http('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', {headers:{'x-goog-api-key':k}});
     return (d.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
@@ -532,7 +562,7 @@ async function listModels(ai){
     return (d.data || []).map(m => m.id);
   }
   const base = (ai.url || '').replace(/\/$/, ''); if (!base) throw new Error('Falta a URL base');
-  const d = await http(base + '/models', {headers:{'Authorization':'Bearer ' + k}});
+  const d = await http(base + '/models', {headers: k ? {'Authorization':'Bearer ' + k} : {}});
   let ms = d.data || d.models || [];
   if (/openrouter\.ai/.test(base)) ms = ms.filter(m => /:free$/.test(m.id) || m.id === 'openrouter/free' || (m.pricing && +m.pricing.prompt === 0 && +m.pricing.completion === 0 && !/lyria|image|audio/i.test(m.id)));
   return ms.map(m => m.id || m.name).filter(id => id && !/whisper|tts|guard|embed|moderation|dall|image|audio|transcribe|realtime|search|sora/i.test(id));
@@ -541,6 +571,8 @@ function melhorModelo(ai, ids){
   const pref = ai.tipo === 'gemini' ? [/flash-latest$/, /flash(?!.*lite)(?!.*preview)/, /flash-lite-latest$/, /flash(?!.*preview)/, /flash/, /gemma/, /pro/]
     : /openrouter/.test(ai.url || '') ? [/^openrouter\/free$/]
     : /groq/.test(ai.url || '') ? [/llama.*70b/, /gpt-oss-120b/, /llama/, /qwen/, /kimi/]
+    : /requesty|kilo/.test(ai.url || '') ? [/auto\/free/, /free/]
+    : /cohere/.test(ai.url || '') ? [/command-a(?!.*vision)/, /command/]
     : [/mini/, /chat/, /./];
   for (const re of pref) { const f = ids.find(id => re.test(id)); if (f) return f; }
   return ids[0];
@@ -555,13 +587,17 @@ async function tentar(ai, sys, user){
   for (let t = 0; ; t++) {
     try { return await callOnce(ai, sys, user); }
     catch(e){
-      if (!sobrecarga(e) || t >= pausas.length) throw e;
+      if (!sobrecarga(e) || t >= pausas.length || /per day|daily|di[aá]ri|RPD|quota exceeded|insufficient|credits/i.test(e.message)) throw e;
       if (avisar) avisar({k:'warn', ai: ai.nome, msg: 'Servidor ocupado (' + (e.status || 'erro') + '). Tentando de novo em ' + pausas[t] / 1000 + 's'});
       await espera(pausas[t]);
     }
   }
 }
 async function callAPI(ai, sys, user){
+  try { return await callAPI2(ai, sys, user); }
+  catch(e){ if (sobrecarga(e)) pausar(ai, e); throw e; }
+}
+async function callAPI2(ai, sys, user){
   const alvo = reserva[ai.id] ? Object.assign({}, ai, {modelo: reserva[ai.id]}) : ai;
   try { return await tentar(alvo, sys, user); }
   catch(e){
@@ -578,7 +614,7 @@ async function callAPI(ai, sys, user){
   }
 }
 async function callOnce(ai, sys, user){
-  if (!chaveDe(ai)) throw new Error('Sem chave de API');
+  if (!chaveDe(ai) && !ai.semChave) throw new Error('Sem chave de API');
   if (!String(ai.modelo || '').trim()) throw new Error('Modelo não escolhido. Toque em "Testar" na aba IAs para escolher automaticamente.');
   ai = Object.assign({}, ai, {chave: chaveDe(ai), modelo: String(ai.modelo).trim()});
   if (ai.tipo === 'gemini') {
@@ -600,7 +636,8 @@ async function callOnce(ai, sys, user){
   }
   const base = (ai.url || '').replace(/\/$/, '');
   if (!base) throw new Error('Falta a URL base');
-  const h = {'Content-Type':'application/json','Authorization':'Bearer ' + ai.chave};
+  const h = {'Content-Type':'application/json'};
+  if (ai.chave) h.Authorization = 'Bearer ' + ai.chave;
   if (/openrouter\.ai/.test(base)) h['X-Title'] = 'Revisao em Cadeia';
   const d = await http(base + '/chat/completions', {
     method:'POST', headers:h,
@@ -719,6 +756,7 @@ function aba(t){
   if (t === 'prompts') renderPrompts();
   if (t === 'acervo') renderAcervo();
   if (t === 'fila') renderFila();
+  if (t === 'ias') { renderIAs(); infoGrupo(); }
 }
 
 /* ---------- Formulário da tarefa ---------- */
@@ -736,13 +774,14 @@ modoUI();
 
 /* ---------- Cadastro de IAs ---------- */
 let ias = store.get('ias', []);
-$('preset').innerHTML = PRESETS.map(p => `<option value="${p.id}">${esc(p.nome)}</option>`).join('');
+$('preset').innerHTML = [...new Set(PRESETS.map(p => p.g))].map(g => `<optgroup label="${esc(g)}">` + PRESETS.filter(p => p.g === g).map(p => `<option value="${p.id}">${esc(p.nome)}</option>`).join('') + '</optgroup>').join('');
+$('preset').addEventListener('change', () => { const p = PRESETS.find(x => x.id === $('preset').value); $('presetObs').textContent = p && p.obs ? p.obs : ''; });
 $('btnAdd').addEventListener('click', () => {
   const p = PRESETS.find(x => x.id === $('preset').value);
-  ias.push({id: Date.now().toString(36), nome: p.nome.replace(/ \(.*\)$/, '').replace(/^Manual: .*/, 'Manual'), tipo: p.tipo, url: p.url, modelo: p.modelo, chave: '', ativo: true, link: p.link});
+  ias.push({id: Date.now().toString(36), nome: p.nome.replace(/ \(.*\)$/, '').replace(/^Manual: .*/, 'Manual'), tipo: p.tipo, url: p.url || '', modelo: p.modelo, chave: '', ativo: true, link: p.link, semChave: !!p.semChave, uso: 'rodizio'});
   salvarIAs(); renderIAs();
 });
-function salvarIAs(){ store.set('ias', ias); resumo(); estimar(); }
+function salvarIAs(){ store.set('ias', ias); resumo(); estimar(); infoGrupo(); }
 const primeiraAtiva = () => ias.findIndex(x => x.ativo);
 let stats = store.get('stats', {});
 function placar(a){
@@ -760,19 +799,63 @@ function atualizarPlacar(status){
   store.set('stats', stats);
 }
 
+/* ---------- Rodízio ---------- */
+const usoDe = a => a.uso === 'sempre' || a.uso === 'sorteio' ? a.uso : 'rodizio';
+let pausa = store.get('pausa', {});
+const emPausa = a => pausa[a.id] && pausa[a.id] > Date.now();
+function pausar(ai, e){
+  if (!ai || !ai.id) return;
+  const diaria = /per day|daily|di[aá]ri|RPD|requests per day|tokens per day/i.test(e.message);
+  const min = diaria ? 180 : e.status === 429 ? 15 : 5;
+  pausa[ai.id] = Date.now() + min * 60000; store.set('pausa', pausa);
+  if (avisar) avisar({k:'warn', ai: ai.nome, msg: 'Fica em pausa por ' + (min >= 60 ? min / 60 + 'h' : min + ' min') + ' e sai do rodízio nesse tempo'});
+}
+const tamGrupo = () => Math.max(0, Math.floor(+$('grupo').value || 0));
+function escolherGrupo(modoInop){
+  const at = ias.filter(a => a.ativo), livres = at.filter(a => !emPausa(a));
+  const sorteios = [];
+  const inop = livres.filter(a => usoDe(a) === 'sorteio').filter(a => {
+    const entra = modoInop === 'todas' ? true : modoInop === 'nenhuma' ? false : Math.random() * 100 < (+a.chance || 30);
+    sorteios.push(a.nome + (entra ? ' entrou' : ' ficou de fora'));
+    return entra;
+  });
+  const G = tamGrupo();
+  let base;
+  if (!G) base = livres.filter(a => usoDe(a) !== 'sorteio');
+  else {
+    const fixas = livres.filter(a => usoDe(a) === 'sempre');
+    const roda = livres.filter(a => usoDe(a) === 'rodizio');
+    const falta = Math.max(0, G - fixas.length), ptr = store.get('ptr', 0) % Math.max(1, roda.length);
+    const pegar = [];
+    for (let i = 0; i < Math.min(falta, roda.length); i++) pegar.push(roda[(ptr + i) % roda.length]);
+    store.set('ptr', (ptr + pegar.length) % Math.max(1, roda.length));
+    const naLista = a => ias.indexOf(a);
+    base = [...fixas.sort((x, y) => naLista(x) - naLista(y)), ...pegar];
+  }
+  return {grupo: [...base, ...inop], sorteios, pausadas: at.some(emPausa)};
+}
+function infoGrupo(){
+  const at = ias.filter(a => a.ativo), G = tamGrupo();
+  const n = {sempre: 0, rodizio: 0, sorteio: 0}; at.forEach(a => n[usoDe(a)]++);
+  const p = at.filter(emPausa).length;
+  $('grupoInfo').textContent = at.length ? `${at.length} IA(s) ativas: ${n.sempre} sempre, ${n.rodizio} no rodízio, ${n.sorteio} inopinada(s)${p ? ', ' + p + ' em pausa' : ''}. ` + (G ? `Cada execução usa ${Math.min(G, n.sempre + n.rodizio)} + as inopinadas sorteadas.` : 'Cada execução usa todas.') : '';
+}
+$('grupo').value = store.get('grupo', 5);
+$('grupo').addEventListener('input', () => { store.set('grupo', $('grupo').value); infoGrupo(); estimar(); });
+
 /* ---------- Estimativa de tempo ---------- */
 const SEG_PADRAO = 9; // segundos por questão, por IA, antes de haver medições
 function estimar(){
   const a = ias.filter(x => x.ativo);
-  const sorteio = a.slice(1).filter(x => x.uso === 'sorteio');
+  const sorteio = a.filter(x => usoDe(x) === 'sorteio');
   $('boxInop').hidden = !sorteio.length;
   if (a.length < 2) { $('estimativa').textContent = 'Cadastre pelo menos 2 IAs na aba IAs.'; return; }
-  const fixas = a.length - sorteio.length;
+  const G = tamGrupo(), fixas = G ? Math.min(G, a.length - sorteio.length) : a.length - sorteio.length;
   const q = $('modo').value === 'questoes' ? Math.max(1, +$('quantidade').value || 5) : 5;
   const hist = store.get('tempos', []);
   const taxa = hist.length ? hist.reduce((s, h) => s + h.seg / (h.q * h.ias), 0) / hist.length : SEG_PADRAO;
   const fmt = seg => seg < 60 ? 'menos de 1 min' : seg < 90 ? 'cerca de 1 min' : 'cerca de ' + Math.round(seg / 60) + ' min';
-  const min = taxa * q * fixas, max = taxa * q * a.length;
+  const min = taxa * q * fixas, max = taxa * q * (fixas + sorteio.length);
   $('estimativa').innerHTML = `<b>Tempo previsto, se todas aprovarem:</b> ${fmt(min)}${sorteio.length && fmt(max) !== fmt(min) ? ' (' + fmt(max).replace('cerca de ', 'até ') + ' se as inopinadas entrarem)' : ''}. ` +
     (hist.length ? `<span class="mut">Calculado a partir das suas últimas ${hist.length} execução(ões) sem correção.</span>` : '<span class="mut">Estimativa inicial: fica mais precisa depois que você rodar algumas vezes.</span>') +
     ' <span class="mut">Cada correção acrescenta mais ou menos o tempo de criar tudo de novo.</span>';
@@ -796,10 +879,11 @@ function renderIAs(){
         <div><label>Tipo</label><select data-f="tipo">${Object.entries(TIPOS).map(([v, l]) => `<option value="${v}"${v === a.tipo ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
         ${api ? `<div><label>Modelo</label><input data-f="modelo" value="${esc(a.modelo)}" placeholder="toque em Testar para escolher"><select data-pick hidden style="margin-top:6px"></select></div>
         ${a.tipo === 'openai' ? `<div><label>URL base</label><input data-f="url" value="${esc(a.url)}" placeholder="https://..."></div>` : ''}
-        <div><label>Chave de API</label><input data-f="chave" type="password" autocomplete="off" value="${esc(a.chave)}" placeholder="cole a chave"></div>` : ''}
+        <div><label>Chave de API</label><input data-f="chave" type="password" autocomplete="off" value="${esc(a.chave)}" placeholder="${a.semChave ? 'não precisa' : 'cole a chave'}"></div>` : ''}
       </div>
-      ${k === primeiraAtiva() ? '' : `<div class="grid2"><div><label>Participação</label><select data-f="uso"><option value="sempre"${a.uso !== 'sorteio' ? ' selected' : ''}>Sempre</option><option value="sorteio"${a.uso === 'sorteio' ? ' selected' : ''}>Inopinada (por sorteio)</option></select></div>
-        ${a.uso === 'sorteio' ? `<div><label>Chance de entrar (%)</label><input data-f="chance" type="number" min="1" max="100" value="${esc(a.chance || 30)}"></div>` : ''}</div>`}
+      <div class="grid2"><div><label>Participação</label><select data-f="uso"><option value="rodizio"${usoDe(a) === 'rodizio' ? ' selected' : ''}>Rodízio</option><option value="sempre"${usoDe(a) === 'sempre' ? ' selected' : ''}>Sempre</option><option value="sorteio"${usoDe(a) === 'sorteio' ? ' selected' : ''}>Inopinada (por sorteio)</option></select></div>
+        ${a.uso === 'sorteio' ? `<div><label>Chance de entrar (%)</label><input data-f="chance" type="number" min="1" max="100" value="${esc(a.chance || 30)}"></div>` : ''}</div>
+      ${emPausa(a) ? `<p style="margin:8px 0 0;color:var(--warn)">Em pausa até ${new Date(pausa[a.id]).toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'})} (cota ou servidor cheio). <button data-a="despausar" style="min-height:32px;padding:2px 10px">Liberar agora</button></p>` : ''}
       ${placar(a)}
       <div class="row" style="margin-top:8px"><label class="chk" style="margin:0"><input type="checkbox" data-f="ativo"${a.ativo ? ' checked' : ''}> Ativa na cadeia</label>
         ${a.link ? `<a href="${esc(a.link)}" target="_blank" rel="noopener">Pegar chave</a>` : ''}<span class="mut" data-msg></span></div>
@@ -825,6 +909,7 @@ $('listaIAs').addEventListener('click', async e => {
   if (b.dataset.a === 'up' && k > 0) [ias[k - 1], ias[k]] = [ias[k], ias[k - 1]];
   else if (b.dataset.a === 'down' && k < ias.length - 1) [ias[k + 1], ias[k]] = [ias[k], ias[k + 1]];
   else if (b.dataset.a === 'del') ias.splice(k, 1);
+  else if (b.dataset.a === 'despausar') { delete pausa[ias[k].id]; store.set('pausa', pausa); }
   else if (b.dataset.a === 'test' || b.dataset.a === 'models') {
     const m = box.querySelector('[data-msg]'), a = ias[k];
     const msg = (t, c) => { m.textContent = t; m.style.color = c ? 'var(--' + c + ')' : ''; };
@@ -860,6 +945,7 @@ $('listaIAs').addEventListener('click', async e => {
 });
 renderIAs();
 estimar();
+infoGrupo();
 
 /* ---------- Prompts ---------- */
 function renderPrompts(){
@@ -1049,7 +1135,7 @@ function fmtTempo(seg){ seg = Math.round(seg); if (seg < 60) return seg + 's'; c
 function resumoFila(){
   $('filaBase').innerHTML = `<b>Vai usar:</b> banca ${esc($('banca').value || 'não informada')} · cargo ${esc($('cargo').value || 'não informado')} · ${esc($('tipo').value)}${$('referencia').value.trim() ? ' · com material de referência' : ''}. <span class="mut">Para mudar, vá na aba Tarefa.</span>`;
   const itens = lerAssuntos($('filaTxt').value), nv = niveisEscolhidos(), q = Math.max(1, +$('filaQtd').value || 5);
-  const nIas = Math.max(2, ias.filter(a => a.ativo).length), jobs = itens.length * nv.length;
+  const nIas = Math.max(2, tamGrupo() ? Math.min(tamGrupo(), ias.filter(a => a.ativo).length) : ias.filter(a => a.ativo).length), jobs = itens.length * nv.length;
   const seg = jobs * (taxaSeg() * q * nIas + (+$('filaPausa').value || 0));
   $('filaResumo').innerHTML = itens.length && nv.length
     ? `<b>${itens.length} assunto(s) × ${nv.length} nível(is) = ${jobs} itens, ${jobs * q} questões.</b> Tempo previsto, se todas aprovarem: cerca de ${fmtTempo(seg)}. <span class="mut">Lembre que as cotas grátis têm limite por dia: filas grandes podem precisar de mais de um dia.</span>`
@@ -1070,10 +1156,11 @@ function renderFila(){
 }
 function esperar(seg, msg){
   return new Promise(ok => {
-    let r = seg;
+    const fim = Date.now() + seg * 1000;
     const tick = () => {
+      const r = Math.ceil((fim - Date.now()) / 1000);
       if (filaPausar || r <= 0) { clearInterval(t); filaEspera = null; renderFila(); return ok(); }
-      filaEspera = msg + ' ' + fmtTempo(r); renderFila(); r--;
+      filaEspera = msg + ' ' + fmtTempo(r); renderFila();
     };
     const t = setInterval(tick, 1000); tick();
   });
@@ -1095,13 +1182,14 @@ async function rodarFila(){
     else { j.status = 'erro'; j.erro = r.erro; j.tentativas = (j.tentativas || 0) + 1; falhasSeguidas++; }
     salvarFila(); renderFila();
     if (r.fatal) { fila.motivo = r.erro; salvarFila(); break; }
+    if (r.cota) { j.status = 'pendente'; j.tentativas = Math.max(0, (j.tentativas || 1) - 1); salvarFila(); await esperar(10 * 60, 'Todas as IAs estão em pausa por cota. Tentando de novo em'); continue; }
     if (falhasSeguidas >= 3) {
       if (pareceCota(r.erro)) { falhasSeguidas = 0; await esperar(15 * 60, 'Várias falhas seguidas, provavelmente cota ou servidores cheios. Tentando de novo em'); continue; }
       filaEspera = null; fila.motivo = 'Parou depois de 3 falhas seguidas. Último erro: ' + r.erro + '. Confira as IAs e toque em Retomar.'; salvarFila(); break;
     }
     const resta = fila.jobs.some(x => x.status === 'pendente' || (x.status === 'erro' && x.tentativas < 3));
     if (!resta) break;
-    if (!r.ok && pareceCota(r.erro)) await esperar(120, 'O item falhou por limite de uso. Próximo em');
+    if (!r.ok && pareceCota(r.erro)) await esperar(tamGrupo() ? 10 : 120, tamGrupo() ? 'A IA sem cota saiu do rodízio. Tentando com outro grupo em' : 'O item falhou por limite de uso. Próximo em');
     else await esperar(Math.max(0, +$('filaPausa').value || 0), 'Próximo item em');
   }
   filaRodando = false; filaEspera = null;
@@ -1201,14 +1289,11 @@ async function iniciar(job){
   if (rodando) return {ok:false, erro:'Já existe uma execução em andamento'};
   if (job && typeof job !== 'object' || job instanceof Event) job = null;
   const modo = job ? 'questoes' : $('modo').value;
-  const modoInop = $('inop').value, sorteios = [];
-  const ativos = ias.filter(a => a.ativo).filter((a, k) => {
-    if (k === 0 || a.uso !== 'sorteio') return true;
-    const entra = modoInop === 'todas' ? true : modoInop === 'nenhuma' ? false : Math.random() * 100 < (+a.chance || 30);
-    sorteios.push(a.nome + (entra ? ' entrou' : ' ficou de fora'));
-    return entra;
-  });
-  if (ativos.length < 2) { const m = 'Nenhuma revisora sobrou depois do sorteio. Deixe pelo menos uma IA como "Sempre".'; $('estimativa').textContent = m; return {ok:false, erro:m, fatal:true}; }
+  const {grupo: ativos, sorteios, pausadas} = escolherGrupo($('inop').value);
+  if (ativos.length < 2) {
+    const m = pausadas ? 'Todas as IAs disponíveis estão em pausa por cota. Espere ou libere alguma na aba IAs.' : 'Nenhuma revisora sobrou. Ative mais IAs ou marque alguma como "Sempre" ou "Rodízio".';
+    $('estimativa').textContent = m; return {ok:false, erro:m, fatal: !pausadas, cota: pausadas};
+  }
   const vars = modo === 'questoes'
     ? {banca: $('banca').value || 'não informada', cargo: $('cargo').value || 'não informado', tipo: $('tipo').value, quantidade: $('quantidade').value || 5, nivel: $('nivel').value, tema: $('tema').value.trim(), referencia: $('referencia').value.trim() || '(nenhum)'}
     : {pedido: $('pedido').value.trim()};
@@ -1227,6 +1312,7 @@ async function iniciar(job){
   if (job) addLog({k:'info', ai:'Fila', msg: 'Item ' + job.pos + ': ' + job.assunto + (job.tema !== job.assunto ? ' › ' + job.tema : '') + ' · ' + job.nivel});
   else aba('exec');
   if (sorteios.length) addLog({k:'info', ai:'Sorteio', msg: sorteios.join(' · ')});
+  addLog({k:'info', ai:'Grupo', msg: ativos.map((a, i) => a.nome + (i === 0 ? ' (autora)' : '')).join(', ')});
   const t0 = Date.now(), qtd = modo === 'questoes' ? Math.max(1, +vars.quantidade || 5) : 5;
   try {
     const out = await Engine.run({
