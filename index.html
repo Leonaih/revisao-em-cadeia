@@ -121,7 +121,7 @@ main section.on{display:block}
     <select id="preset" style="max-width:360px"></select>
     <button class="pri" id="btnAdd">Adicionar</button>
   </div>
-  <p class="mut">Os nomes de modelo mudam com frequência. Se der erro de "modelo não encontrado", confira o nome no site do provedor. No OpenRouter, qualquer modelo com <code>:free</code> no final é grátis.</p>
+  <p class="mut">Os nomes de modelo mudam com frequência. Se der erro de "modelo não encontrado", confira o nome no site do provedor. No OpenRouter, qualquer modelo com <code>:free</code> no final é grátis, mas todos os grátis da mesma conta dividem uma cota de cerca de 50 pedidos por dia. Use "Testar" para conferir cada IA: se o modelo tiver sumido, o app escolhe outro disponível sozinho. "Modelos" mostra a lista completa da sua conta.</p>
 </section>
 
 <style>
@@ -373,13 +373,14 @@ const store = {
 
 /* ---------- Provedores ---------- */
 const PRESETS = [
-  {id:'gemini', nome:'Gemini (grátis)', tipo:'gemini', url:'', modelo:'gemini-flash-latest', link:'https://aistudio.google.com/apikey'},
-  {id:'or-deepseek', nome:'DeepSeek via OpenRouter (grátis)', tipo:'openai', url:'https://openrouter.ai/api/v1', modelo:'deepseek/deepseek-r1-0528:free', link:'https://openrouter.ai/keys'},
-  {id:'or-outro', nome:'Outro modelo grátis do OpenRouter', tipo:'openai', url:'https://openrouter.ai/api/v1', modelo:'', link:'https://openrouter.ai/models?max_price=0'},
-  {id:'groq', nome:'Llama via Groq (grátis)', tipo:'openai', url:'https://api.groq.com/openai/v1', modelo:'llama-3.3-70b-versatile', link:'https://console.groq.com/keys'},
-  {id:'zai', nome:'GLM via Z.ai (grátis)', tipo:'openai', url:'https://api.z.ai/api/paas/v4', modelo:'glm-4.5-flash', link:'https://z.ai/manage-apikey/apikey-list'},
+  {id:'gemini', nome:'Gemini (grátis)', tipo:'gemini', url:'', modelo:'', link:'https://aistudio.google.com/apikey'},
+  {id:'or-free', nome:'OpenRouter automático (grátis)', tipo:'openai', url:'https://openrouter.ai/api/v1', modelo:'openrouter/free', link:'https://openrouter.ai/keys'},
+  {id:'or-glm', nome:'GLM via OpenRouter (grátis)', tipo:'openai', url:'https://openrouter.ai/api/v1', modelo:'z-ai/glm-5.3:free', link:'https://openrouter.ai/keys'},
+  {id:'or-nemotron', nome:'Nemotron via OpenRouter (grátis)', tipo:'openai', url:'https://openrouter.ai/api/v1', modelo:'nvidia/nemotron-3-ultra-550b-a55b:free', link:'https://openrouter.ai/keys'},
+  {id:'or-gemma', nome:'Gemma via OpenRouter (grátis)', tipo:'openai', url:'https://openrouter.ai/api/v1', modelo:'google/gemma-4-31b-it:free', link:'https://openrouter.ai/keys'},
+  {id:'groq', nome:'Groq (grátis)', tipo:'openai', url:'https://api.groq.com/openai/v1', modelo:'', link:'https://console.groq.com/keys'},
   {id:'deepseek', nome:'DeepSeek oficial (pago, barato)', tipo:'openai', url:'https://api.deepseek.com', modelo:'deepseek-chat', link:'https://platform.deepseek.com/api_keys'},
-  {id:'openai', nome:'ChatGPT pela API (pago)', tipo:'openai', url:'https://api.openai.com/v1', modelo:'gpt-5-mini', link:'https://platform.openai.com/api-keys'},
+  {id:'openai', nome:'ChatGPT pela API (pago)', tipo:'openai', url:'https://api.openai.com/v1', modelo:'', link:'https://platform.openai.com/api-keys'},
   {id:'claude', nome:'Claude pela API (pago)', tipo:'anthropic', url:'https://api.anthropic.com', modelo:'claude-sonnet-5-5', link:'https://console.anthropic.com/settings/keys'},
   {id:'manual', nome:'Manual: copiar e colar (ChatGPT, Claude, Muse pelo site)', tipo:'manual', url:'', modelo:'', link:''},
   {id:'custom', nome:'Personalizada (compatível com OpenAI)', tipo:'openai', url:'', modelo:'', link:''}
@@ -410,8 +411,37 @@ async function callAPI(ai, sys, user){
     }
   }
 }
+const chaveDe = ai => String(ai.chave || '').trim();
+async function listModels(ai){
+  const k = chaveDe(ai); if (!k) throw new Error('Cole a chave primeiro');
+  if (ai.tipo === 'gemini') {
+    const d = await http('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', {headers:{'x-goog-api-key':k}});
+    return (d.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+      .map(m => m.name.replace(/^models\//, '')).filter(id => !/embed|image|tts|audio|live|aqa|veo|imagen|robotics|computer/i.test(id));
+  }
+  if (ai.tipo === 'anthropic') {
+    const d = await http((ai.url || 'https://api.anthropic.com').replace(/\/$/, '') + '/v1/models?limit=100', {headers:{'x-api-key':k,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'}});
+    return (d.data || []).map(m => m.id);
+  }
+  const base = (ai.url || '').replace(/\/$/, ''); if (!base) throw new Error('Falta a URL base');
+  const d = await http(base + '/models', {headers:{'Authorization':'Bearer ' + k}});
+  let ms = d.data || d.models || [];
+  if (/openrouter\.ai/.test(base)) ms = ms.filter(m => /:free$/.test(m.id) || m.id === 'openrouter/free' || (m.pricing && +m.pricing.prompt === 0 && +m.pricing.completion === 0 && !/lyria|image|audio/i.test(m.id)));
+  return ms.map(m => m.id || m.name).filter(id => id && !/whisper|tts|guard|embed|moderation|dall|image|audio|transcribe|realtime|search|sora/i.test(id));
+}
+function melhorModelo(ai, ids){
+  const pref = ai.tipo === 'gemini' ? [/flash-latest$/, /pro-latest$/, /flash(?!.*lite)/, /flash/, /pro/]
+    : /openrouter/.test(ai.url || '') ? [/^openrouter\/free$/]
+    : /groq/.test(ai.url || '') ? [/llama.*70b/, /gpt-oss-120b/, /llama/, /qwen/, /kimi/]
+    : [/mini/, /chat/, /./];
+  for (const re of pref) { const f = ids.find(id => re.test(id)); if (f) return f; }
+  return ids[0];
+}
+const modeloInvalido = e => e.status === 404 || /model.*(not|n[aã]o).*(found|exist|encontrad)|not a valid model|does not exist|unknown model|invalid model|no endpoints found|decommissioned|deprecated/i.test(e.message);
 async function callOnce(ai, sys, user){
-  if (!ai.chave) throw new Error('Sem chave de API');
+  if (!chaveDe(ai)) throw new Error('Sem chave de API');
+  if (!String(ai.modelo || '').trim()) throw new Error('Modelo não escolhido. Toque em "Testar" na aba IAs para escolher automaticamente.');
+  ai = Object.assign({}, ai, {chave: chaveDe(ai), modelo: String(ai.modelo).trim()});
   if (ai.tipo === 'gemini') {
     const d = await http('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(ai.modelo) + ':generateContent', {
       method:'POST', headers:{'Content-Type':'application/json','x-goog-api-key':ai.chave},
@@ -438,7 +468,7 @@ async function callOnce(ai, sys, user){
     body: JSON.stringify({model:ai.modelo, temperature:0.4, messages:[{role:'system',content:sys},{role:'user',content:user}]})
   });
   const m = d && d.choices && d.choices[0] && d.choices[0].message;
-  if (!m || m.content == null) throw new Error('Resposta vazia do modelo');
+  if (!m || m.content == null || m.content === '') throw new Error('Resposta vazia do modelo' + (d && d.error ? ': ' + JSON.stringify(d.error) : ''));
   return Array.isArray(m.content) ? m.content.map(c => c.text || '').join('') : m.content;
 }
 
@@ -584,11 +614,11 @@ function renderIAs(){
     return `<div class="ai" data-k="${k}">
       <div class="top">${papel}<b>${esc(a.nome)}</b>
         <button data-a="up" aria-label="Subir">↑</button><button data-a="down" aria-label="Descer">↓</button>
-        ${api ? '<button data-a="test">Testar</button>' : ''}<button data-a="del" aria-label="Remover">✕</button></div>
+        ${api ? '<button data-a="test">Testar</button><button data-a="models">Modelos</button>' : ''}<button data-a="del" aria-label="Remover">✕</button></div>
       <div class="grid2">
         <div><label>Nome</label><input data-f="nome" value="${esc(a.nome)}"></div>
         <div><label>Tipo</label><select data-f="tipo">${Object.entries(TIPOS).map(([v, l]) => `<option value="${v}"${v === a.tipo ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
-        ${api ? `<div><label>Modelo</label><input data-f="modelo" value="${esc(a.modelo)}" placeholder="nome do modelo"></div>
+        ${api ? `<div><label>Modelo</label><input data-f="modelo" value="${esc(a.modelo)}" placeholder="toque em Testar para escolher"><select data-pick hidden style="margin-top:6px"></select></div>
         ${a.tipo === 'openai' ? `<div><label>URL base</label><input data-f="url" value="${esc(a.url)}" placeholder="https://..."></div>` : ''}
         <div><label>Chave de API</label><input data-f="chave" type="password" autocomplete="off" value="${esc(a.chave)}" placeholder="cole a chave"></div>` : ''}
       </div>
@@ -598,6 +628,11 @@ function renderIAs(){
   }).join('') : '<p class="mut">Nenhuma IA ainda. Escolha abaixo e toque em Adicionar.</p>';
   resumo();
 }
+$('listaIAs').addEventListener('change', e => {
+  const el = e.target; if (!el.matches('[data-pick]') || !el.value) return;
+  const box = el.closest('.ai'); ias[+box.dataset.k].modelo = el.value;
+  box.querySelector('[data-f=modelo]').value = el.value; salvarIAs();
+});
 $('listaIAs').addEventListener('input', e => {
   const el = e.target, box = el.closest('.ai'); if (!box || !el.dataset.f) return;
   const a = ias[+box.dataset.k];
@@ -611,10 +646,35 @@ $('listaIAs').addEventListener('click', async e => {
   if (b.dataset.a === 'up' && k > 0) [ias[k - 1], ias[k]] = [ias[k], ias[k - 1]];
   else if (b.dataset.a === 'down' && k < ias.length - 1) [ias[k + 1], ias[k]] = [ias[k], ias[k + 1]];
   else if (b.dataset.a === 'del') ias.splice(k, 1);
-  else if (b.dataset.a === 'test') {
-    const m = box.querySelector('[data-msg]'); m.textContent = 'Testando...';
-    try { const r = await callAPI(ias[k], 'Responda apenas com a palavra OK.', 'Teste'); m.textContent = 'Funcionou: ' + String(r).slice(0, 40); m.style.color = 'var(--ok)'; }
-    catch(err){ m.textContent = err.message; m.style.color = 'var(--bad)'; }
+  else if (b.dataset.a === 'test' || b.dataset.a === 'models') {
+    const m = box.querySelector('[data-msg]'), a = ias[k];
+    const msg = (t, c) => { m.textContent = t; m.style.color = c ? 'var(--' + c + ')' : ''; };
+    const mostrarLista = ids => {
+      const sel = box.querySelector('[data-pick]');
+      sel.innerHTML = '<option value="">Escolha um modelo (' + ids.length + ')</option>' + ids.map(id => `<option${id === a.modelo ? ' selected' : ''}>${esc(id)}</option>`).join('');
+      sel.hidden = false;
+    };
+    try {
+      if (b.dataset.a === 'models') { msg('Buscando modelos...'); const ids = await listModels(a); mostrarLista(ids); msg(ids.length ? 'Escolha na lista acima' : 'Nenhum modelo disponível nesta conta', ids.length ? '' : 'bad'); return; }
+      msg('Testando...');
+      let trocou = '';
+      if (!String(a.modelo || '').trim()) {
+        const ids = await listModels(a); const melhor = melhorModelo(a, ids);
+        if (!melhor) throw new Error('Nenhum modelo disponível nesta conta');
+        a.modelo = melhor; trocou = melhor; box.querySelector('[data-f=modelo]').value = melhor; salvarIAs();
+      }
+      let r;
+      try { r = await callAPI(a, 'Responda apenas com a palavra OK.', 'Teste'); }
+      catch(err) {
+        if (!modeloInvalido(err)) throw err;
+        const ids = await listModels(a); const melhor = melhorModelo(a, ids);
+        if (!melhor || melhor === a.modelo) throw err;
+        msg('O modelo ' + a.modelo + ' não existe mais. Tentando ' + melhor + '...');
+        a.modelo = melhor; trocou = melhor; box.querySelector('[data-f=modelo]').value = melhor; salvarIAs();
+        r = await callAPI(a, 'Responda apenas com a palavra OK.', 'Teste');
+      }
+      msg('Funcionou' + (trocou ? ' com o modelo ' + trocou : '') + ': ' + String(r).trim().slice(0, 30), 'ok');
+    } catch(err){ msg(err.message, 'bad'); }
     return;
   } else return;
   salvarIAs(); renderIAs();
