@@ -105,6 +105,15 @@ main section.on{display:block}
     <div><label for="maxRodadas">Rodadas máximas por revisora</label><input id="maxRodadas" type="number" min="1" max="5" value="2"></div>
     <div><label class="chk" style="margin-top:40px"><input type="checkbox" id="confirmar" checked> Após corrigir, a mesma revisora confere de novo</label></div>
   </div>
+  <div id="boxInop" hidden>
+    <label for="inop">IAs inopinadas nesta execução</label>
+    <select id="inop">
+      <option value="sortear">Sortear, conforme a chance de cada uma</option>
+      <option value="todas">Incluir todas</option>
+      <option value="nenhuma">Deixar todas de fora</option>
+    </select>
+  </div>
+  <div class="note" id="estimativa"></div>
   <div class="row">
     <button class="pri" id="btnRun">Iniciar cadeia</button>
     <span class="mut" id="resumoIAs"></span>
@@ -239,7 +248,7 @@ var Engine = (function(){
     var modo = o.modo;
     var S = o.settings || {};
     var maxR = Math.max(1, S.maxRodadas || 2), maxPassos = S.maxPassos || 80;
-    var status = revs.map(function(r){ return { nome: r.nome, estado: 'pendente', rodadas: 0, corrigido: false }; });
+    var status = revs.map(function(r){ return { id: r.id, nome: r.nome, estado: 'pendente', rodadas: 0, corrigido: false, apontou: 0, confirmados: 0 }; });
     var versoes = [];
     var passos = 0;
     var log = function(e){ if (o.log) o.log(e); };
@@ -304,6 +313,7 @@ var Engine = (function(){
         log({ k: 'ok', ai: r.nome, msg: 'Aprovou' + (rev.data.observacao ? ': ' + rev.data.observacao : ''), raw: rev.raw });
         i++; continue;
       }
+      st.apontou += erros.length;
       log({ k: 'bad', ai: r.nome, msg: 'Apontou ' + erros.length + ' erro(s)', raw: fmtErros(erros) });
 
       // A autora responde a cada erro
@@ -320,6 +330,7 @@ var Engine = (function(){
         else aceitos.push(e);
       });
 
+      st.confirmados += aceitos.length;
       if (aceitos.length) {
         var nv = resp.data.versao_corrigida;
         if (nv != null && nv !== '') {
@@ -345,6 +356,7 @@ var Engine = (function(){
               return !d || d.procede !== false;
             });
             log({ k: procedem.length ? 'bad' : 'ok', ai: revs[j].nome, msg: 'Julgou: ' + procedem.length + ' de ' + contestados.length + ' erro(s) procede(m)', raw: jr.raw });
+            st.confirmados += procedem.length;
             if (procedem.length) {
               var c1 = await corrigir(procedem, 'A IA ' + revs[j].nome + ' julgou que estes erros PROCEDEM. A correção é obrigatória: você não pode contestá-los de novo.');
               trabalho = nova(c1.texto, author.nome, 'correção obrigatória (juíza: ' + revs[j].nome + ')');
@@ -364,6 +376,7 @@ var Engine = (function(){
           log({ k: 'warn', ai: 'Você', msg: 'Sem IA para julgar: decisão sua' });
           prog('decidindo', 'Você');
           var escolhidos = await o.decide({ contestados: contestados, trabalho: trabalho, revisora: r.nome });
+          st.confirmados += (escolhidos || []).length;
           if (escolhidos && escolhidos.length) {
             var c2 = await corrigir(escolhidos, 'O usuário julgou que estes erros PROCEDEM. A correção é obrigatória.');
             trabalho = nova(c2.texto, author.nome, 'correção obrigatória (decisão do usuário)');
@@ -652,7 +665,42 @@ $('btnAdd').addEventListener('click', () => {
   ias.push({id: Date.now().toString(36), nome: p.nome.replace(/ \(.*\)$/, '').replace(/^Manual: .*/, 'Manual'), tipo: p.tipo, url: p.url, modelo: p.modelo, chave: '', ativo: true, link: p.link});
   salvarIAs(); renderIAs();
 });
-function salvarIAs(){ store.set('ias', ias); resumo(); }
+function salvarIAs(){ store.set('ias', ias); resumo(); estimar(); }
+const primeiraAtiva = () => ias.findIndex(x => x.ativo);
+let stats = store.get('stats', {});
+function placar(a){
+  const t = stats[a.id];
+  if (!t || !t.revisoes) return ias.indexOf(a) === primeiraAtiva() ? '' : '<p class="mut" style="margin:8px 0 0">Placar: ainda não revisou nenhuma vez.</p>';
+  const pc = n => Math.round(n / t.revisoes * 100) + '%';
+  return `<p class="mut" style="margin:8px 0 0">Placar: revisou ${t.revisoes}x · apontou erro em ${t.comErro} (${pc(t.comErro)}) · erro confirmado em ${t.reais} (${pc(t.reais)})</p>`;
+}
+function atualizarPlacar(status){
+  status.forEach(s => {
+    if (!s.id || /pulada|pendente/.test(s.estado)) return;
+    const t = stats[s.id] = stats[s.id] || {revisoes: 0, comErro: 0, reais: 0};
+    t.revisoes++; if (s.apontou) t.comErro++; if (s.confirmados) t.reais++;
+  });
+  store.set('stats', stats);
+}
+
+/* ---------- Estimativa de tempo ---------- */
+const SEG_PADRAO = 9; // segundos por questão, por IA, antes de haver medições
+function estimar(){
+  const a = ias.filter(x => x.ativo);
+  const sorteio = a.slice(1).filter(x => x.uso === 'sorteio');
+  $('boxInop').hidden = !sorteio.length;
+  if (a.length < 2) { $('estimativa').textContent = 'Cadastre pelo menos 2 IAs na aba IAs.'; return; }
+  const fixas = a.length - sorteio.length;
+  const q = $('modo').value === 'questoes' ? Math.max(1, +$('quantidade').value || 5) : 5;
+  const hist = store.get('tempos', []);
+  const taxa = hist.length ? hist.reduce((s, h) => s + h.seg / (h.q * h.ias), 0) / hist.length : SEG_PADRAO;
+  const fmt = seg => seg < 60 ? 'menos de 1 min' : seg < 90 ? 'cerca de 1 min' : 'cerca de ' + Math.round(seg / 60) + ' min';
+  const min = taxa * q * fixas, max = taxa * q * a.length;
+  $('estimativa').innerHTML = `<b>Tempo previsto, se todas aprovarem:</b> ${fmt(min)}${sorteio.length && fmt(max) !== fmt(min) ? ' (' + fmt(max).replace('cerca de ', 'até ') + ' se as inopinadas entrarem)' : ''}. ` +
+    (hist.length ? `<span class="mut">Calculado a partir das suas últimas ${hist.length} execução(ões) sem correção.</span>` : '<span class="mut">Estimativa inicial: fica mais precisa depois que você rodar algumas vezes.</span>') +
+    ' <span class="mut">Cada correção acrescenta mais ou menos o tempo de criar tudo de novo.</span>';
+}
+['quantidade','modo'].forEach(id => $(id).addEventListener('input', estimar));
 function resumo(){
   const a = ias.filter(x => x.ativo);
   $('resumoIAs').textContent = a.length ? 'Autora: ' + a[0].nome + (a.length > 1 ? ' · ' + (a.length - 1) + ' revisora(s)' : ' · cadastre revisoras') : 'Cadastre as IAs na aba IAs';
@@ -673,6 +721,9 @@ function renderIAs(){
         ${a.tipo === 'openai' ? `<div><label>URL base</label><input data-f="url" value="${esc(a.url)}" placeholder="https://..."></div>` : ''}
         <div><label>Chave de API</label><input data-f="chave" type="password" autocomplete="off" value="${esc(a.chave)}" placeholder="cole a chave"></div>` : ''}
       </div>
+      ${k === primeiraAtiva() ? '' : `<div class="grid2"><div><label>Participação</label><select data-f="uso"><option value="sempre"${a.uso !== 'sorteio' ? ' selected' : ''}>Sempre</option><option value="sorteio"${a.uso === 'sorteio' ? ' selected' : ''}>Inopinada (por sorteio)</option></select></div>
+        ${a.uso === 'sorteio' ? `<div><label>Chance de entrar (%)</label><input data-f="chance" type="number" min="1" max="100" value="${esc(a.chance || 30)}"></div>` : ''}</div>`}
+      ${placar(a)}
       <div class="row" style="margin-top:8px"><label class="chk" style="margin:0"><input type="checkbox" data-f="ativo"${a.ativo ? ' checked' : ''}> Ativa na cadeia</label>
         ${a.link ? `<a href="${esc(a.link)}" target="_blank" rel="noopener">Pegar chave</a>` : ''}<span class="mut" data-msg></span></div>
     </div>`;
@@ -689,7 +740,7 @@ $('listaIAs').addEventListener('input', e => {
   const a = ias[+box.dataset.k];
   a[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value;
   salvarIAs();
-  if (el.dataset.f === 'tipo' || el.dataset.f === 'ativo') renderIAs();
+  if (el.dataset.f === 'tipo' || el.dataset.f === 'ativo' || el.dataset.f === 'uso') renderIAs();
 });
 $('listaIAs').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -731,6 +782,7 @@ $('listaIAs').addEventListener('click', async e => {
   salvarIAs(); renderIAs();
 });
 renderIAs();
+estimar();
 
 /* ---------- Prompts ---------- */
 function renderPrompts(){
@@ -839,7 +891,14 @@ function chips(status){
 async function iniciar(){
   if (rodando) return;
   const modo = $('modo').value;
-  const ativos = ias.filter(a => a.ativo);
+  const modoInop = $('inop').value, sorteios = [];
+  const ativos = ias.filter(a => a.ativo).filter((a, k) => {
+    if (k === 0 || a.uso !== 'sorteio') return true;
+    const entra = modoInop === 'todas' ? true : modoInop === 'nenhuma' ? false : Math.random() * 100 < (+a.chance || 30);
+    sorteios.push(a.nome + (entra ? ' entrou' : ' ficou de fora'));
+    return entra;
+  });
+  if (ativos.length < 2) { $('estimativa').textContent = 'Nenhuma revisora sobrou depois do sorteio. Deixe pelo menos uma IA como "Sempre".'; return; }
   const vars = modo === 'questoes'
     ? {banca: $('banca').value || 'não informada', cargo: $('cargo').value || 'não informado', tipo: $('tipo').value, quantidade: $('quantidade').value || 5, nivel: $('nivel').value, tema: $('tema').value.trim(), referencia: $('referencia').value.trim() || '(nenhum)'}
     : {pedido: $('pedido').value.trim()};
@@ -854,6 +913,8 @@ async function iniciar(){
   avisar = addLog;
   progInicio(ativos.length);
   aba('exec');
+  if (sorteios.length) addLog({k:'info', ai:'Sorteio', msg: sorteios.join(' · ')});
+  const t0 = Date.now(), qtd = modo === 'questoes' ? Math.max(1, +vars.quantidade || 5) : 5;
   try {
     const out = await Engine.run({
       ais: ativos, modo, vars, prompts: promptsDe(modo),
@@ -861,6 +922,14 @@ async function iniciar(){
       call: callAPI, manual, decide, log: addLog, progress: progresso, shouldStop: () => parar
     });
     chips(out.status);
+    atualizarPlacar(out.status); renderIAs();
+    const limpa = out.status.every(s => s.estado === 'aprovou');
+    if (limpa && !ativos.some(a => a.tipo === 'manual')) {
+      const hist = store.get('tempos', []);
+      hist.push({q: qtd, ias: ativos.length, seg: (Date.now() - t0) / 1000});
+      store.set('tempos', hist.slice(-10));
+    }
+    estimar();
     const aprov = out.status.filter(s => /aprovou/.test(s.estado)).length;
     $('execTitulo').textContent = `Concluído: ${aprov} de ${out.status.length} revisora(s) aprovaram`;
     renderResultado(out, modo);
