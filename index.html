@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Revisão em Cadeia</title>
+<meta name="theme-color" content="#1d2bd8">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Spectral:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d0e18);--ink:light-dark(#14110f,#ecebf2);--mut:light-dark(#5d5f6b,#a3a5b4);--line:light-dark(#dfe1e8,#2a2c3d);--card:light-dark(#f6f7fa,#161828);--acc:#1d2bd8;--acc2:light-dark(#1d2bd8,#8d97ff);--ok:light-dark(#11743c,#5fd38f);--bad:light-dark(#b3261e,#ff8a80);--warn:light-dark(#8a5a00,#ffc65c)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Spectral,Georgia,serif;font-weight:600;line-height:1.1;margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+input,select,textarea{width:100%;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+textarea{resize:vertical;min-height:90px}
+label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
+button{cursor:pointer;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:10px 14px;min-height:44px}
+button.pri{background:var(--acc);color:#fff;border-color:var(--acc);font-weight:600}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--acc2);outline-offset:1px}
+small,.mut{color:var(--mut);font-size:14px}
+.wrap{max-width:980px;margin:0 auto;padding:0 16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--acc);color:#fff;padding:22px 0 0}
+header h1{font-size:clamp(30px,6vw,44px)}
+header p{margin:6px 0 16px;opacity:.9;max-width:62ch}
+nav{display:flex;gap:4px;overflow-x:auto}
+nav button{background:transparent;border:0;color:#fff;opacity:.8;border-radius:8px 8px 0 0;flex:none}
+nav button[aria-selected=true]{background:var(--bg);color:var(--ink);opacity:1;font-weight:600}
+</style>
+<header>
+  <div class="wrap">
+    <h1>Revisão em Cadeia</h1>
+    <p>Uma IA cria, as outras revisam uma depois da outra. Se uma revisora aponta erro, a autora corrige ou contesta, e a próxima IA decide.</p>
+    <nav role="tablist">
+      <button role="tab" data-t="tarefa" aria-selected="true">Tarefa</button>
+      <button role="tab" data-t="ias">IAs</button>
+      <button role="tab" data-t="exec">Execução</button>
+      <button role="tab" data-t="prompts">Prompts</button>
+    </nav>
+  </div>
+</header>
+
+<style>
+main section{display:none;padding:20px 0 48px}
+main section.on{display:block}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:0 16px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:16px}
+.note{background:var(--card);border-left:4px solid var(--acc2);padding:10px 14px;border-radius:6px;font-size:14px;margin:12px 0}
+.ai{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0;background:var(--card)}
+.ai .top{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ai .top b{flex:1}
+.ai .top button{min-height:36px;padding:4px 10px}
+.tag{font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--acc);color:#fff}
+.tag.r{background:var(--line);color:var(--ink)}
+.chk{display:flex;gap:8px;align-items:center;font-weight:500}
+.chk input{width:auto;min-height:20px}
+</style>
+<main class="wrap">
+
+<section id="tarefa" class="on">
+  <h2>O que fazer</h2>
+  <label for="modo">Tipo de tarefa</label>
+  <select id="modo">
+    <option value="questoes">Questões de concurso</option>
+    <option value="livre">Tarefa livre</option>
+  </select>
+
+  <div id="f-questoes">
+    <div class="grid2">
+      <div><label for="banca">Banca</label><input id="banca" placeholder="Ex.: FCC, AOCP, Cebraspe"></div>
+      <div><label for="cargo">Cargo</label><input id="cargo" placeholder="Ex.: Soldado PM-BA"></div>
+      <div><label for="tipo">Formato</label>
+        <select id="tipo">
+          <option>Múltipla escolha com 5 alternativas (A a E)</option>
+          <option>Múltipla escolha com 4 alternativas (A a D)</option>
+          <option>Certo ou Errado</option>
+        </select></div>
+      <div><label for="quantidade">Quantidade</label><input id="quantidade" type="number" min="1" max="30" value="5"></div>
+      <div><label for="nivel">Nível</label>
+        <select id="nivel"><option>Médio</option><option>Fácil</option><option>Difícil</option></select></div>
+    </div>
+    <label for="tema">Tema do edital (copie do edital)</label>
+    <textarea id="tema" placeholder="Ex.: Lei 7.990/2001 (Estatuto dos Policiais Militares da Bahia): deveres, transgressões disciplinares..."></textarea>
+    <label for="referencia">Material de referência (opcional)</label>
+    <textarea id="referencia" placeholder="Cole aqui artigos da lei, trechos de apostila ou súmulas. Quanto mais fonte, menos a IA inventa."></textarea>
+  </div>
+
+  <div id="f-livre" hidden>
+    <label for="pedido">Pedido</label>
+    <textarea id="pedido" style="min-height:160px" placeholder="Descreva a tarefa"></textarea>
+  </div>
+
+  <div class="grid2">
+    <div><label for="maxRodadas">Rodadas máximas por revisora</label><input id="maxRodadas" type="number" min="1" max="5" value="2"></div>
+    <div><label class="chk" style="margin-top:40px"><input type="checkbox" id="confirmar" checked> Após corrigir, a mesma revisora confere de novo</label></div>
+  </div>
+  <div class="row">
+    <button class="pri" id="btnRun">Iniciar cadeia</button>
+    <span class="mut" id="resumoIAs"></span>
+  </div>
+</section>
+
+<section id="ias">
+  <h2>IAs cadastradas</h2>
+  <p class="mut">A primeira da lista é a <b>autora</b>; as demais revisam nessa ordem. Use as setas para mudar a ordem.</p>
+  <div class="note">Mantenha o app aberto enquanto a cadeia roda: se você trocar de app por muito tempo, o celular pode pausar a execução. No modo Manual, pode trocar à vontade.</div>
+  <div class="note">As chaves ficam salvas só neste navegador, no seu aparelho. Não use em computador compartilhado.</div>
+  <div id="listaIAs"></div>
+  <div class="row">
+    <select id="preset" style="max-width:360px"></select>
+    <button class="pri" id="btnAdd">Adicionar</button>
+  </div>
+  <p class="mut">Os nomes de modelo mudam com frequência. Se der erro de "modelo não encontrado", confira o nome no site do provedor. No OpenRouter, qualquer modelo com <code>:free</code> no final é grátis.</p>
+</section>
+
+<style>
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+.chip{font-size:13px;padding:4px 10px;border-radius:99px;border:1px solid var(--line);background:var(--card)}
+.chip.ok{border-color:var(--ok);color:var(--ok)}.chip.bad{border-color:var(--bad);color:var(--bad)}.chip.warn{border-color:var(--warn);color:var(--warn)}
+.log{list-style:none;padding:0;margin:0}
+.log li{border-left:3px solid var(--line);padding:6px 0 10px 14px;position:relative}
+.log li::before{content:"";position:absolute;left:-7px;top:12px;width:11px;height:11px;border-radius:50%;background:var(--line)}
+.log li.ok::before{background:var(--ok)}.log li.bad::before{background:var(--bad)}.log li.warn::before{background:var(--warn)}.log li.info::before{background:var(--acc2)}
+.log b{font-weight:600}
+.log details{margin-top:4px}
+.log pre,.res pre{white-space:pre-wrap;word-break:break-word;background:var(--card);padding:10px;border-radius:8px;font-size:13px;max-height:340px;overflow:auto}
+.q{border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+.q h3{margin:0 0 6px;font-size:15px;color:var(--mut)}
+.q ol{list-style:none;padding:0;margin:8px 0}
+.q li{padding:4px 8px;border-radius:6px}
+.q li.g{background:light-dark(#e3f4ea,#163322);font-weight:600}
+.q .cm{font-size:15px;border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+</style>
+<section id="exec">
+  <div class="row" style="margin-top:0;justify-content:space-between">
+    <h2 id="execTitulo">Nenhuma execução ainda</h2>
+    <button id="btnStop" hidden>Parar</button>
+  </div>
+  <div class="chips" id="chips"></div>
+  <ul class="log" id="log"></ul>
+  <div class="res" id="res"></div>
+</section>
+
+<section id="prompts">
+  <h2>Prompts</h2>
+  <p class="mut">Ajuste as instruções de cada etapa. Palavras entre chaves, como {tema}, são preenchidas automaticamente. Os prompts valem para o tipo de tarefa escolhido.</p>
+  <div id="listaPrompts"></div>
+  <div class="row"><button id="btnResetP">Restaurar prompts originais</button></div>
+</section>
+</main>
+
+<style>
+dialog{border:0;border-radius:12px;padding:0;width:min(680px,94vw);background:var(--bg);color:var(--ink);box-shadow:0 20px 60px #0006}
+dialog::backdrop{background:#0008}
+dialog .in{padding:18px}
+dialog h2{font-size:24px;margin-bottom:8px}
+</style>
+<dialog id="dlgManual"><div class="in">
+  <h2 id="manTitulo">Sua vez</h2>
+  <p class="mut">Copie o texto, cole no site da IA, e depois cole a resposta dela aqui embaixo.</p>
+  <textarea id="manPrompt" readonly style="min-height:150px"></textarea>
+  <div class="row" style="margin-top:8px"><button id="manCopy">Copiar texto</button></div>
+  <label for="manResp">Resposta da IA</label>
+  <textarea id="manResp" style="min-height:150px"></textarea>
+  <div class="row"><button class="pri" id="manOk">Enviar resposta</button><button id="manSkip">Pular esta IA</button></div>
+</div></dialog>
+
+<dialog id="dlgDecide"><div class="in">
+  <h2>Você decide</h2>
+  <p class="mut">A autora contestou estes erros e não há outra IA para julgar. Marque os que procedem; a autora será obrigada a corrigi-los.</p>
+  <div id="decList"></div>
+  <div class="row"><button class="pri" id="decOk">Confirmar</button></div>
+</div></dialog>
+
+<!-- MOTOR: lógica da cadeia, independente da tela -->
+<script id="engine">
+var Engine = (function(){
+  function extractJSON(t){
+    var s = String(t == null ? '' : t).replace(/```(?:json)?/gi, '');
+    var a = s.indexOf('{'), b = s.lastIndexOf('}');
+    if (a < 0 || b <= a) throw new Error('A resposta não trouxe JSON');
+    return JSON.parse(s.slice(a, b + 1));
+  }
+  function fill(tpl, vars){
+    return String(tpl).replace(/\{(\w+)\}/g, function(m, k){ return Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m; });
+  }
+  function fatal(msg){ var e = new Error(msg); e.fatal = true; return e; }
+  function fmtErros(list){
+    return list.map(function(e, k){
+      var s = 'Erro ' + (k + 1);
+      var meta = [];
+      if (e.questao != null && e.questao !== '') meta.push('questão ' + e.questao);
+      if (e.criterio) meta.push('critério: ' + e.criterio);
+      if (meta.length) s += ' (' + meta.join(', ') + ')';
+      s += ': ' + (e.problema || JSON.stringify(e));
+      if (e.sugestao) s += '\n   Sugestão: ' + e.sugestao;
+      if (e.justificativa) s += '\n   Contestação da autora: ' + e.justificativa;
+      return s;
+    }).join('\n');
+  }
+
+  async function run(o){
+    var ais = o.ais;
+    if (!ais || ais.length < 2) throw fatal('Cadastre e ative pelo menos 2 IAs (1 autora e 1 revisora).');
+    var author = ais[0], revs = ais.slice(1);
+    var P = o.prompts, V = Object.assign({}, o.vars);
+    var modo = o.modo;
+    var S = o.settings || {};
+    var maxR = Math.max(1, S.maxRodadas || 2), maxPassos = S.maxPassos || 80;
+    var status = revs.map(function(r){ return { nome: r.nome, estado: 'pendente', rodadas: 0, corrigido: false }; });
+    var versoes = [];
+    var passos = 0;
+    var log = function(e){ if (o.log) o.log(e); };
+
+    function callAI(ai, sys, user){
+      if (o.shouldStop && o.shouldStop()) throw fatal('Execução interrompida.');
+      if (++passos > maxPassos) throw fatal('Limite de ' + maxPassos + ' chamadas atingido. A cadeia parou para não ficar em loop.');
+      return ai.tipo === 'manual' ? o.manual(ai, sys + '\n\n---\n\n' + user) : o.call(ai, sys, user);
+    }
+    async function ask(ai, sysT, userT, extra, wantJSON){
+      var vars = Object.assign({}, V, extra || {});
+      var sys = fill(sysT, vars), user = fill(userT, vars);
+      var txt = await callAI(ai, sys, user);
+      if (!wantJSON) return { raw: txt };
+      try { return { raw: txt, data: extractJSON(txt) }; }
+      catch (e) {
+        txt = await callAI(ai, sys, user + '\n\nIMPORTANTE: responda SOMENTE com o JSON pedido, sem nenhum texto antes ou depois.');
+        return { raw: txt, data: extractJSON(txt) };
+      }
+    }
+    function norm(x){
+      if (x && typeof x === 'object') return JSON.stringify(x, null, 2);
+      var s = String(x == null ? '' : x).trim();
+      if (modo === 'questoes') { try { return JSON.stringify(extractJSON(s), null, 2); } catch (e) {} }
+      return s;
+    }
+    function nova(v, por, motivo){ versoes.push({ texto: v, por: por, motivo: motivo }); return v; }
+
+    var autorSys = P.autorSys;
+    var comuns = { criterios: fill(P.criterios, V), formato_corrigido: P.formato };
+
+    log({ k: 'info', ai: author.nome, msg: 'Criando o trabalho' });
+    var g = await ask(author, autorSys, P.gerar, comuns, false);
+    var trabalho = nova(norm(g.raw), author.nome, 'versão inicial');
+    log({ k: 'info', ai: author.nome, msg: 'Trabalho criado', raw: trabalho });
+
+    async function corrigir(lista, origem){
+      var r = await ask(author, autorSys, P.corrigir, Object.assign({}, comuns, { trabalho: trabalho, erros: fmtErros(lista), origem: origem }), true);
+      if (r.data.versao_corrigida == null) throw new Error('A autora não devolveu a versão corrigida');
+      return { texto: norm(r.data.versao_corrigida), resumo: r.data.resumo || '' };
+    }
+
+    var i = 0;
+    while (i < revs.length) {
+      var r = revs[i], st = status[i], rev;
+      try {
+        rev = await ask(r, P.revSys, P.revisar, Object.assign({}, comuns, { trabalho: trabalho, numero: i + 1 }), true);
+      } catch (e) {
+        if (e.fatal) throw e;
+        st.estado = 'pulada'; st.motivo = e.message;
+        log({ k: 'warn', ai: r.nome, msg: 'Pulada: ' + e.message });
+        i++; continue;
+      }
+      st.rodadas++;
+      var erros = Array.isArray(rev.data.erros) ? rev.data.erros.filter(Boolean) : [];
+      if (erros.length === 0) {
+        st.estado = st.corrigido ? 'aprovou após correção' : 'aprovou';
+        log({ k: 'ok', ai: r.nome, msg: 'Aprovou' + (rev.data.observacao ? ': ' + rev.data.observacao : ''), raw: rev.raw });
+        i++; continue;
+      }
+      log({ k: 'bad', ai: r.nome, msg: 'Apontou ' + erros.length + ' erro(s)', raw: fmtErros(erros) });
+
+      // A autora responde a cada erro
+      var resp;
+      try {
+        resp = await ask(author, autorSys, P.responder, Object.assign({}, comuns, { trabalho: trabalho, revisora: r.nome, erros: fmtErros(erros) }), true);
+      } catch (e) { if (e.fatal) throw e; throw fatal('A autora não conseguiu responder: ' + e.message); }
+      var rs = Array.isArray(resp.data.respostas) ? resp.data.respostas : [];
+      var aceitos = [], contestados = [];
+      erros.forEach(function(e, k){
+        var x = rs.find(function(y){ return Number(y && y.erro) === k + 1; });
+        if (x && x.concorda === false) contestados.push(Object.assign({}, e, { justificativa: x.justificativa || '' }));
+        else aceitos.push(e);
+      });
+
+      if (aceitos.length) {
+        var nv = resp.data.versao_corrigida;
+        if (nv != null && nv !== '') {
+          trabalho = nova(norm(nv), author.nome, 'aceitou erro(s) de ' + r.nome);
+        } else {
+          var c0 = await corrigir(aceitos, 'Você concordou com estes erros apontados por ' + r.nome + '. Corrija-os.');
+          trabalho = nova(c0.texto, author.nome, 'aceitou erro(s) de ' + r.nome);
+        }
+        st.corrigido = true;
+        log({ k: 'info', ai: author.nome, msg: 'Concordou com ' + aceitos.length + ' erro(s) e corrigiu', raw: trabalho });
+      }
+
+      if (contestados.length) {
+        log({ k: 'warn', ai: author.nome, msg: 'Contestou ' + contestados.length + ' erro(s)', raw: fmtErros(contestados) });
+        var j = i + 1, julgado = false;
+        while (j < revs.length && !julgado) {
+          try {
+            var jr = await ask(revs[j], P.revSys, P.julgar, Object.assign({}, comuns, { trabalho: trabalho, revisora: r.nome, contestacoes: fmtErros(contestados) }), true);
+            var ds = Array.isArray(jr.data.decisoes) ? jr.data.decisoes : [];
+            var procedem = contestados.filter(function(c, k){
+              var d = ds.find(function(y){ return Number(y && y.erro) === k + 1; });
+              return !d || d.procede !== false;
+            });
+            log({ k: procedem.length ? 'bad' : 'ok', ai: revs[j].nome, msg: 'Julgou: ' + procedem.length + ' de ' + contestados.length + ' erro(s) procede(m)', raw: jr.raw });
+            if (procedem.length) {
+              var c1 = await corrigir(procedem, 'A IA ' + revs[j].nome + ' julgou que estes erros PROCEDEM. A correção é obrigatória: você não pode contestá-los de novo.');
+              trabalho = nova(c1.texto, author.nome, 'correção obrigatória (juíza: ' + revs[j].nome + ')');
+              log({ k: 'info', ai: author.nome, msg: 'Corrigiu por obrigação' + (c1.resumo ? ': ' + c1.resumo : ''), raw: trabalho });
+            }
+            st.estado = 'divergência julgada por ' + revs[j].nome;
+            julgado = true;
+            i = j; // a juíza agora faz a revisão normal dela
+          } catch (e) {
+            if (e.fatal) throw e;
+            status[j].estado = 'pulada'; status[j].motivo = e.message;
+            log({ k: 'warn', ai: revs[j].nome, msg: 'Pulada: ' + e.message });
+            j++;
+          }
+        }
+        if (!julgado) {
+          log({ k: 'warn', ai: 'Você', msg: 'Sem IA para julgar: decisão sua' });
+          var escolhidos = await o.decide({ contestados: contestados, trabalho: trabalho, revisora: r.nome });
+          if (escolhidos && escolhidos.length) {
+            var c2 = await corrigir(escolhidos, 'O usuário julgou que estes erros PROCEDEM. A correção é obrigatória.');
+            trabalho = nova(c2.texto, author.nome, 'correção obrigatória (decisão do usuário)');
+            log({ k: 'info', ai: author.nome, msg: 'Corrigiu por decisão sua', raw: trabalho });
+          }
+          st.estado = 'divergência decidida por você';
+          i = revs.length;
+        }
+        continue;
+      }
+
+      // Todos os erros aceitos e corrigidos
+      if (S.confirmar && st.rodadas < maxR) continue; // a mesma revisora confere
+      st.estado = S.confirmar ? 'limite de rodadas (última correção não conferida)' : 'corrigido (sem reconferência)';
+      log({ k: 'warn', ai: r.nome, msg: S.confirmar ? 'Limite de rodadas atingido; segue para a próxima' : 'Correção aceita; segue para a próxima' });
+      i++;
+    }
+
+    log({ k: 'ok', ai: 'Sistema', msg: 'Cadeia concluída' });
+    return { trabalho: trabalho, status: status, versoes: versoes };
+  }
+  return { run: run, extractJSON: extractJSON, fill: fill, fmtErros: fmtErros };
+})();
+if (typeof module !== 'undefined') module.exports = Engine;
+</script>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = {
+  get(k, d){ try { const v = localStorage.getItem('rc_' + k); return v == null ? d : JSON.parse(v); } catch(e){ return d; } },
+  set(k, v){ try { localStorage.setItem('rc_' + k, JSON.stringify(v)); } catch(e){} }
+};
+
+/* ---------- Provedores ---------- */
+const PRESETS = [
+  {id:'gemini', nome:'Gemini (grátis)', tipo:'gemini', url:'', modelo:'gemini-flash-latest', link:'https://aistudio.google.com/apikey'},
+  {id:'or-deepseek', nome:'DeepSeek via OpenRouter (grátis)', tipo:'openai', url:'https://openrouter.ai/api/v1', modelo:'deepseek/deepseek-r1-0528:free', link:'https://openrouter.ai/keys'},
+  {id:'or-outro', nome:'Outro modelo grátis do OpenRouter', tipo:'openai', url:'https://openrouter.ai/api/v1', modelo:'', link:'https://openrouter.ai/models?max_price=0'},
+  {id:'groq', nome:'Llama via Groq (grátis)', tipo:'openai', url:'https://api.groq.com/openai/v1', modelo:'llama-3.3-70b-versatile', link:'https://console.groq.com/keys'},
+  {id:'zai', nome:'GLM via Z.ai (grátis)', tipo:'openai', url:'https://api.z.ai/api/paas/v4', modelo:'glm-4.5-flash', link:'https://z.ai/manage-apikey/apikey-list'},
+  {id:'deepseek', nome:'DeepSeek oficial (pago, barato)', tipo:'openai', url:'https://api.deepseek.com', modelo:'deepseek-chat', link:'https://platform.deepseek.com/api_keys'},
+  {id:'openai', nome:'ChatGPT pela API (pago)', tipo:'openai', url:'https://api.openai.com/v1', modelo:'gpt-5-mini', link:'https://platform.openai.com/api-keys'},
+  {id:'claude', nome:'Claude pela API (pago)', tipo:'anthropic', url:'https://api.anthropic.com', modelo:'claude-sonnet-5-5', link:'https://console.anthropic.com/settings/keys'},
+  {id:'manual', nome:'Manual: copiar e colar (ChatGPT, Claude, Muse pelo site)', tipo:'manual', url:'', modelo:'', link:''},
+  {id:'custom', nome:'Personalizada (compatível com OpenAI)', tipo:'openai', url:'', modelo:'', link:''}
+];
+const TIPOS = {openai:'Compatível com OpenAI', gemini:'Google Gemini', anthropic:'Anthropic (Claude)', manual:'Manual (copiar e colar)'};
+
+async function http(url, opts){
+  let res;
+  try { res = await fetch(url, opts); }
+  catch(e){ throw new Error('Sem conexão ou bloqueado pelo navegador (CORS). Tente esse modelo pelo OpenRouter.'); }
+  const txt = await res.text();
+  let data = null; try { data = JSON.parse(txt); } catch(e){}
+  if (!res.ok) {
+    const m = (data && (data.error && (data.error.message || data.error) || data.message)) || txt.slice(0, 200);
+    const pre = res.status === 429 ? 'Cota esgotada ou limite por minuto (429): ' : res.status === 401 || res.status === 403 ? 'Chave inválida ou sem permissão (' + res.status + '): ' : 'Erro ' + res.status + ': ';
+    const err = new Error(pre + (typeof m === 'string' ? m : JSON.stringify(m)));
+    err.status = res.status; throw err;
+  }
+  return data;
+}
+async function callAPI(ai, sys, user){
+  const tries = 2;
+  for (let t = 1; ; t++) {
+    try { return await callOnce(ai, sys, user); }
+    catch(e){
+      if (t >= tries || (e.status && e.status < 500 && e.status !== 429)) throw e;
+      await new Promise(r => setTimeout(r, e.status === 429 ? 8000 : 2500));
+    }
+  }
+}
+async function callOnce(ai, sys, user){
+  if (!ai.chave) throw new Error('Sem chave de API');
+  if (ai.tipo === 'gemini') {
+    const d = await http('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(ai.modelo) + ':generateContent', {
+      method:'POST', headers:{'Content-Type':'application/json','x-goog-api-key':ai.chave},
+      body: JSON.stringify({systemInstruction:{parts:[{text:sys}]}, contents:[{role:'user',parts:[{text:user}]}], generationConfig:{temperature:0.4}})
+    });
+    const parts = d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts;
+    if (!parts) throw new Error('Gemini não devolveu texto' + (d && d.promptFeedback ? ' (' + JSON.stringify(d.promptFeedback) + ')' : ''));
+    return parts.map(p => p.text || '').join('');
+  }
+  if (ai.tipo === 'anthropic') {
+    const d = await http((ai.url || 'https://api.anthropic.com').replace(/\/$/, '') + '/v1/messages', {
+      method:'POST',
+      headers:{'Content-Type':'application/json','x-api-key':ai.chave,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body: JSON.stringify({model:ai.modelo, max_tokens:8000, system:sys, messages:[{role:'user',content:user}]})
+    });
+    return (d.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+  }
+  const base = (ai.url || '').replace(/\/$/, '');
+  if (!base) throw new Error('Falta a URL base');
+  const h = {'Content-Type':'application/json','Authorization':'Bearer ' + ai.chave};
+  if (/openrouter\.ai/.test(base)) h['X-Title'] = 'Revisao em Cadeia';
+  const d = await http(base + '/chat/completions', {
+    method:'POST', headers:h,
+    body: JSON.stringify({model:ai.modelo, temperature:0.4, messages:[{role:'system',content:sys},{role:'user',content:user}]})
+  });
+  const m = d && d.choices && d.choices[0] && d.choices[0].message;
+  if (!m || m.content == null) throw new Error('Resposta vazia do modelo');
+  return Array.isArray(m.content) ? m.content.map(c => c.text || '').join('') : m.content;
+}
+
+/* ---------- Prompts padrão ---------- */
+const DEF = {
+  questoes: {
+    autorSys: `Você é um elaborador sênior de questões de concursos públicos brasileiros, especialista no estilo da banca {banca}. Você só cria questões dentro do conteúdo do edital informado, com fundamento em lei vigente, súmula ou jurisprudência consolidada. Cada questão tem exatamente uma resposta correta e nenhuma brecha para anulação.`,
+    gerar: `Crie {quantidade} questões inéditas para o cargo de {cargo}, banca {banca}, formato: {tipo}, nível {nivel}.
+
+TEMA DO EDITAL (as questões não podem sair dele):
+{tema}
+
+MATERIAL DE REFERÊNCIA (pode estar vazio):
+{referencia}
+
+Regras:
+- Cada questão cobra o tema acima, sem extrapolar o edital.
+- Apenas uma alternativa correta. As erradas são plausíveis, mas inequivocamente erradas.
+- Nada de ambiguidade, enunciado incompleto, termo com dupla interpretação ou erro de português que possa gerar recurso.
+- Fundamente o gabarito em lei vigente (com artigo), súmula ou entendimento consolidado.
+- O comentário explica por que a correta está certa e por que cada errada está errada.
+
+Responda SOMENTE com JSON neste formato:
+{"questoes":[{"numero":1,"enunciado":"...","alternativas":{"A":"...","B":"...","C":"...","D":"...","E":"..."},"gabarito":"A","comentario":"...","topico_edital":"...","fundamento":"Art. X da Lei Y"}]}
+Para Certo ou Errado, use "alternativas":{"C":"Certo","E":"Errado"} e gabarito "C" ou "E".`,
+    revSys: `Você é um revisor rigoroso de questões de concurso, a serviço de uma banca que não pode ter nenhuma questão anulada. Seu trabalho é encontrar problemas reais, não reescrever por gosto pessoal. Seja honesto: se estiver certo, aprove.`,
+    criterios: `1. Pertinência: a questão cobra o tema do edital abaixo, sem extrapolar.
+2. Correção: o conteúdo está certo e de acordo com a lei vigente, súmulas e jurisprudência atual (verifique se a lei não foi alterada).
+3. Resposta única: existe uma, e só uma, alternativa correta.
+4. Anulação: não há ambiguidade, erro material, enunciado incompleto, termo com dupla interpretação ou qualquer brecha para recurso.
+5. Gabarito e comentário: o gabarito está certo, e o comentário é coerente com ele e com o tema.
+6. Estilo: o formato segue a banca {banca}.
+
+Tema do edital: {tema}`,
+    formato: `{"questoes":[ ...todas as questões, no mesmo formato... ]}`
+  },
+  livre: {
+    autorSys: `Você é um especialista cuidadoso. Execute a tarefa com precisão e completude.`,
+    gerar: `{pedido}`,
+    revSys: `Você é um revisor rigoroso. Encontre erros reais, não preferências pessoais. Se estiver certo, aprove.`,
+    criterios: `1. A tarefa foi cumprida por completo.
+2. Não há erros de fato, de lógica ou de cálculo.
+3. Está claro e bem organizado.
+
+Pedido original: {pedido}`,
+    formato: `"o texto completo corrigido"`
+  },
+  comum: {
+    revisar: `Revise o trabalho abaixo. Você é a revisora nº {numero} da cadeia.
+
+CRITÉRIOS:
+{criterios}
+
+TRABALHO:
+{trabalho}
+
+Aponte apenas erros reais, que afetem a correção, a validade ou o risco de anulação. Não aponte preferências de estilo.
+
+Responda SOMENTE com JSON:
+{"aprovado": true, "erros": [], "observacao": "..."}
+ou
+{"aprovado": false, "erros": [{"questao": 1, "criterio": "...", "problema": "...", "sugestao": "..."}], "observacao": "..."}`,
+    responder: `A revisora {revisora} apontou erros no seu trabalho. Analise cada um com honestidade: concorde quando o erro for real; discorde, com fundamento, quando não for.
+
+SEU TRABALHO ATUAL:
+{trabalho}
+
+ERROS APONTADOS:
+{erros}
+
+Responda SOMENTE com JSON:
+{"respostas": [{"erro": 1, "concorda": true, "justificativa": "..."}], "versao_corrigida": {formato_corrigido}}
+
+Se concordar com pelo menos um erro, "versao_corrigida" traz o trabalho COMPLETO, corrigindo só os erros com que você concordou. Se discordar de todos, use "versao_corrigida": null.`,
+    julgar: `Você é a juíza de uma divergência. A revisora {revisora} apontou erros no trabalho abaixo, e a autora discordou. Decida, item por item, se o erro procede.
+
+CRITÉRIOS:
+{criterios}
+
+TRABALHO:
+{trabalho}
+
+DIVERGÊNCIAS:
+{contestacoes}
+
+Responda SOMENTE com JSON:
+{"decisoes": [{"erro": 1, "procede": true, "justificativa": "..."}]}`,
+    corrigir: `{origem}
+
+SEU TRABALHO ATUAL:
+{trabalho}
+
+ERROS A CORRIGIR:
+{erros}
+
+Corrija todos esses erros sem mexer no que está certo. Responda SOMENTE com JSON:
+{"versao_corrigida": {formato_corrigido}, "resumo": "o que mudou"}`
+  }
+};
+const PLAB = {autorSys:'Papel da autora', gerar:'Pedido de criação', revSys:'Papel das revisoras', criterios:'Critérios de revisão', formato:'Formato da versão corrigida', revisar:'Revisão', responder:'Autora responde aos erros', julgar:'Julgamento de divergência', corrigir:'Correção obrigatória'};
+let over = store.get('prompts', {});
+const promptsDe = modo => Object.assign({}, DEF[modo], DEF.comum, over[modo] || {});
+
+/* ---------- Abas ---------- */
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => aba(b.dataset.t)));
+function aba(t){
+  document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-selected', b.dataset.t === t));
+  document.querySelectorAll('main section').forEach(s => s.classList.toggle('on', s.id === t));
+  if (t === 'prompts') renderPrompts();
+}
+
+/* ---------- Formulário da tarefa ---------- */
+const CAMPOS = ['modo','banca','cargo','tipo','quantidade','nivel','tema','referencia','pedido','maxRodadas'];
+const form = store.get('form', {});
+CAMPOS.forEach(id => { if (form[id] != null) $(id).value = form[id]; $(id).addEventListener('input', salvarForm); $(id).addEventListener('change', salvarForm); });
+if (form.confirmar != null) $('confirmar').checked = form.confirmar;
+$('confirmar').addEventListener('change', salvarForm);
+function salvarForm(){
+  const f = {}; CAMPOS.forEach(id => f[id] = $(id).value); f.confirmar = $('confirmar').checked;
+  store.set('form', f); modoUI();
+}
+function modoUI(){ const q = $('modo').value === 'questoes'; $('f-questoes').hidden = !q; $('f-livre').hidden = q; }
+modoUI();
+
+/* ---------- Cadastro de IAs ---------- */
+let ias = store.get('ias', []);
+$('preset').innerHTML = PRESETS.map(p => `<option value="${p.id}">${esc(p.nome)}</option>`).join('');
+$('btnAdd').addEventListener('click', () => {
+  const p = PRESETS.find(x => x.id === $('preset').value);
+  ias.push({id: Date.now().toString(36), nome: p.nome.replace(/ \(.*\)$/, '').replace(/^Manual: .*/, 'Manual'), tipo: p.tipo, url: p.url, modelo: p.modelo, chave: '', ativo: true, link: p.link});
+  salvarIAs(); renderIAs();
+});
+function salvarIAs(){ store.set('ias', ias); resumo(); }
+function resumo(){
+  const a = ias.filter(x => x.ativo);
+  $('resumoIAs').textContent = a.length ? 'Autora: ' + a[0].nome + (a.length > 1 ? ' · ' + (a.length - 1) + ' revisora(s)' : ' · cadastre revisoras') : 'Cadastre as IAs na aba IAs';
+}
+function renderIAs(){
+  let n = 0;
+  $('listaIAs').innerHTML = ias.length ? ias.map((a, k) => {
+    const papel = a.ativo ? (n++ === 0 ? '<span class="tag">Autora</span>' : `<span class="tag r">Revisora ${n - 1}</span>`) : '<span class="tag r">Desativada</span>';
+    const api = a.tipo !== 'manual';
+    return `<div class="ai" data-k="${k}">
+      <div class="top">${papel}<b>${esc(a.nome)}</b>
+        <button data-a="up" aria-label="Subir">↑</button><button data-a="down" aria-label="Descer">↓</button>
+        ${api ? '<button data-a="test">Testar</button>' : ''}<button data-a="del" aria-label="Remover">✕</button></div>
+      <div class="grid2">
+        <div><label>Nome</label><input data-f="nome" value="${esc(a.nome)}"></div>
+        <div><label>Tipo</label><select data-f="tipo">${Object.entries(TIPOS).map(([v, l]) => `<option value="${v}"${v === a.tipo ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+        ${api ? `<div><label>Modelo</label><input data-f="modelo" value="${esc(a.modelo)}" placeholder="nome do modelo"></div>
+        ${a.tipo === 'openai' ? `<div><label>URL base</label><input data-f="url" value="${esc(a.url)}" placeholder="https://..."></div>` : ''}
+        <div><label>Chave de API</label><input data-f="chave" type="password" autocomplete="off" value="${esc(a.chave)}" placeholder="cole a chave"></div>` : ''}
+      </div>
+      <div class="row" style="margin-top:8px"><label class="chk" style="margin:0"><input type="checkbox" data-f="ativo"${a.ativo ? ' checked' : ''}> Ativa na cadeia</label>
+        ${a.link ? `<a href="${esc(a.link)}" target="_blank" rel="noopener">Pegar chave</a>` : ''}<span class="mut" data-msg></span></div>
+    </div>`;
+  }).join('') : '<p class="mut">Nenhuma IA ainda. Escolha abaixo e toque em Adicionar.</p>';
+  resumo();
+}
+$('listaIAs').addEventListener('input', e => {
+  const el = e.target, box = el.closest('.ai'); if (!box || !el.dataset.f) return;
+  const a = ias[+box.dataset.k];
+  a[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value;
+  salvarIAs();
+  if (el.dataset.f === 'tipo' || el.dataset.f === 'ativo') renderIAs();
+});
+$('listaIAs').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const box = b.closest('.ai'), k = +box.dataset.k;
+  if (b.dataset.a === 'up' && k > 0) [ias[k - 1], ias[k]] = [ias[k], ias[k - 1]];
+  else if (b.dataset.a === 'down' && k < ias.length - 1) [ias[k + 1], ias[k]] = [ias[k], ias[k + 1]];
+  else if (b.dataset.a === 'del') ias.splice(k, 1);
+  else if (b.dataset.a === 'test') {
+    const m = box.querySelector('[data-msg]'); m.textContent = 'Testando...';
+    try { const r = await callAPI(ias[k], 'Responda apenas com a palavra OK.', 'Teste'); m.textContent = 'Funcionou: ' + String(r).slice(0, 40); m.style.color = 'var(--ok)'; }
+    catch(err){ m.textContent = err.message; m.style.color = 'var(--bad)'; }
+    return;
+  } else return;
+  salvarIAs(); renderIAs();
+});
+renderIAs();
+
+/* ---------- Prompts ---------- */
+function renderPrompts(){
+  const modo = $('modo').value, p = promptsDe(modo);
+  $('listaPrompts').innerHTML = Object.keys(PLAB).map(k => `<label for="p_${k}">${PLAB[k]}</label><textarea id="p_${k}" data-p="${k}" style="min-height:${k === 'formato' ? 60 : 140}px">${esc(p[k])}</textarea>`).join('');
+}
+$('listaPrompts').addEventListener('input', e => {
+  const k = e.target.dataset.p; if (!k) return;
+  const modo = $('modo').value, comum = k in DEF.comum;
+  over[modo] = over[modo] || {};
+  over[modo][k] = e.target.value;
+  if (comum) { over.questoes = over.questoes || {}; over.livre = over.livre || {}; over.questoes[k] = over.livre[k] = e.target.value; }
+  store.set('prompts', over);
+});
+$('btnResetP').addEventListener('click', () => { over = {}; store.set('prompts', over); renderPrompts(); });
+
+/* ---------- Janelas: manual e decisão ---------- */
+function manual(ai, texto){
+  return new Promise((ok, fail) => {
+    const d = $('dlgManual');
+    $('manTitulo').textContent = 'Sua vez: ' + ai.nome;
+    $('manPrompt').value = texto; $('manResp').value = '';
+    const fim = () => { $('manOk').onclick = $('manSkip').onclick = null; d.close(); };
+    $('manOk').onclick = () => { const v = $('manResp').value.trim(); if (!v) { $('manResp').focus(); return; } fim(); ok(v); };
+    $('manSkip').onclick = () => { fim(); fail(new Error('Pulada por você')); };
+    d.showModal();
+  });
+}
+$('manCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('manPrompt').value); $('manCopy').textContent = 'Copiado'; }
+  catch(e){ $('manPrompt').select(); $('manCopy').textContent = 'Selecionado: copie'; }
+  setTimeout(() => $('manCopy').textContent = 'Copiar texto', 1800);
+});
+$('dlgManual').addEventListener('cancel', e => e.preventDefault());
+$('dlgDecide').addEventListener('cancel', e => e.preventDefault());
+function decide(info){
+  return new Promise(ok => {
+    $('decList').innerHTML = info.contestados.map((c, k) => `<div class="ai"><label class="chk" style="margin:0"><input type="checkbox" data-i="${k}" checked> Erro ${k + 1}${c.questao != null ? ' (questão ' + esc(c.questao) + ')' : ''}</label>
+      <p style="margin:6px 0">${esc(c.problema)}</p><p class="mut" style="margin:0"><b>Autora:</b> ${esc(c.justificativa)}</p></div>`).join('');
+    $('decOk').onclick = () => {
+      const sel = [...$('decList').querySelectorAll('input:checked')].map(x => info.contestados[+x.dataset.i]);
+      $('dlgDecide').close(); ok(sel);
+    };
+    $('dlgDecide').showModal();
+  });
+}
+
+/* ---------- Execução ---------- */
+let parar = false, rodando = false;
+$('btnStop').addEventListener('click', () => { parar = true; $('btnStop').textContent = 'Parando...'; });
+$('btnRun').addEventListener('click', iniciar);
+
+function addLog(e){
+  const li = document.createElement('li');
+  li.className = e.k;
+  const hora = new Date().toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit', second:'2-digit'});
+  li.innerHTML = `<span class="mut">${hora}</span> · <b>${esc(e.ai)}</b>: ${esc(e.msg)}` + (e.raw ? `<details><summary class="mut">ver detalhes</summary><pre>${esc(e.raw)}</pre></details>` : '');
+  $('log').appendChild(li);
+  li.scrollIntoView({block:'nearest'});
+}
+function chips(status){
+  $('chips').innerHTML = status.map(s => {
+    const c = /aprovou/.test(s.estado) ? 'ok' : /pulada|limite|sem/.test(s.estado) ? 'warn' : /divergência/.test(s.estado) ? 'bad' : '';
+    return `<span class="chip ${c}">${esc(s.nome)}: ${esc(s.estado)}</span>`;
+  }).join('');
+}
+
+async function iniciar(){
+  if (rodando) return;
+  const modo = $('modo').value;
+  const ativos = ias.filter(a => a.ativo);
+  const vars = modo === 'questoes'
+    ? {banca: $('banca').value || 'não informada', cargo: $('cargo').value || 'não informado', tipo: $('tipo').value, quantidade: $('quantidade').value || 5, nivel: $('nivel').value, tema: $('tema').value.trim(), referencia: $('referencia').value.trim() || '(nenhum)'}
+    : {pedido: $('pedido').value.trim()};
+  if (modo === 'questoes' && !vars.tema) { $('tema').focus(); return; }
+  if (modo === 'livre' && !vars.pedido) { $('pedido').focus(); return; }
+
+  rodando = true; parar = false;
+  let lock = null; try { lock = await navigator.wakeLock.request('screen'); } catch(e){}
+  $('btnRun').disabled = true; $('btnStop').hidden = false; $('btnStop').textContent = 'Parar';
+  $('log').innerHTML = ''; $('res').innerHTML = ''; $('chips').innerHTML = '';
+  $('execTitulo').textContent = 'Em andamento';
+  aba('exec');
+  try {
+    const out = await Engine.run({
+      ais: ativos, modo, vars, prompts: promptsDe(modo),
+      settings: {maxRodadas: +$('maxRodadas').value || 2, confirmar: $('confirmar').checked},
+      call: callAPI, manual, decide, log: addLog, shouldStop: () => parar
+    });
+    chips(out.status);
+    const aprov = out.status.filter(s => /aprovou/.test(s.estado)).length;
+    $('execTitulo').textContent = `Concluído: ${aprov} de ${out.status.length} revisora(s) aprovaram`;
+    renderResultado(out, modo);
+    store.set('ultimo', {trabalho: out.trabalho, status: out.status, modo, quando: new Date().toLocaleString('pt-BR')});
+  } catch(e) {
+    addLog({k:'bad', ai:'Sistema', msg: e.message});
+    $('execTitulo').textContent = 'Parou: ' + e.message;
+  } finally {
+    rodando = false; $('btnRun').disabled = false; $('btnStop').hidden = true;
+    try { lock && lock.release(); } catch(e){}
+  }
+}
+
+function questoesDe(texto){
+  try { const d = Engine.extractJSON(texto); return Array.isArray(d.questoes) ? d.questoes : null; } catch(e){ return null; }
+}
+function comoTexto(qs){
+  return qs.map((q, k) => {
+    const alts = Object.entries(q.alternativas || {}).map(([l, t]) => `(${l}) ${t}`).join('\n');
+    return `QUESTÃO ${q.numero || k + 1}\n${q.enunciado}\n${alts}\nGabarito: ${q.gabarito}\nComentário: ${q.comentario}${q.fundamento ? '\nFundamento: ' + q.fundamento : ''}${q.topico_edital ? '\nTópico do edital: ' + q.topico_edital : ''}`;
+  }).join('\n\n');
+}
+function renderResultado(out, modo){
+  const qs = modo === 'questoes' ? questoesDe(out.trabalho) : null;
+  const texto = qs ? comoTexto(qs) : out.trabalho;
+  let html = `<h2 style="margin-top:28px">Resultado final</h2><div class="row">
+    <button class="pri" data-copy="t">Copiar texto</button>${qs ? '<button data-copy="j">Copiar JSON</button><button data-dl="1">Baixar JSON</button>' : ''}</div>`;
+  if (qs) {
+    html += qs.map((q, k) => `<div class="q"><h3>Questão ${esc(q.numero || k + 1)}${q.topico_edital ? ' · ' + esc(q.topico_edital) : ''}</h3>
+      <div>${esc(q.enunciado)}</div>
+      <ol>${Object.entries(q.alternativas || {}).map(([l, t]) => `<li class="${String(l).toUpperCase() === String(q.gabarito).toUpperCase() ? 'g' : ''}">(${esc(l)}) ${esc(t)}</li>`).join('')}</ol>
+      <div class="cm"><b>Gabarito ${esc(q.gabarito)}.</b> ${esc(q.comentario)}${q.fundamento ? `<br><span class="mut">Fundamento: ${esc(q.fundamento)}</span>` : ''}</div></div>`).join('');
+  } else {
+    html += `<pre>${esc(out.trabalho)}</pre>`;
+  }
+  $('res').innerHTML = html;
+  $('res').onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.dl) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([out.trabalho], {type:'application/json'}));
+      a.download = 'questoes-revisadas.json'; a.click(); return;
+    }
+    const v = b.dataset.copy === 'j' ? out.trabalho : texto;
+    try { await navigator.clipboard.writeText(v); b.textContent = 'Copiado'; } catch(err){ b.textContent = 'Não consegui copiar'; }
+  };
+}
+
+addEventListener('beforeunload', e => { if (rodando) { e.preventDefault(); e.returnValue = ''; } });
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+/* Mostra a última execução salva */
+const ult = store.get('ultimo', null);
+if (ult) { $('execTitulo').textContent = 'Última execução: ' + ult.quando; chips(ult.status); renderResultado(ult, ult.modo); }
+}
+</script>
+</body>
+</html>
