@@ -142,7 +142,28 @@ main section.on{display:block}
 .q li.g{background:light-dark(#e3f4ea,#163322);font-weight:600}
 .q .cm{font-size:15px;border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
 </style>
+<style>
+.prog{position:sticky;top:0;z-index:5;background:var(--bg);padding:12px 0 10px;border-bottom:1px solid var(--line);margin-bottom:12px}
+.prog[hidden]{display:none}
+.prog .l1{display:flex;align-items:baseline;gap:10px}
+.prog .pct{font:600 34px/1 Spectral,Georgia,serif;color:var(--acc2)}
+.prog .fase{flex:1;font-weight:600}
+.prog .bar{height:12px;border-radius:99px;background:var(--line);overflow:hidden;margin:8px 0 4px}
+.prog .fill{height:100%;width:0;background:var(--acc);border-radius:99px;transition:width .6s ease;background-image:linear-gradient(110deg,transparent 30%,#ffffff55 50%,transparent 70%);background-size:200% 100%;animation:brilho 1.4s linear infinite}
+.prog.ok .fill{background-color:var(--ok);animation:none;background-image:none}.prog.ok .pct{color:var(--ok)}
+.prog.bad .fill{background-color:var(--bad);animation:none;background-image:none}.prog.bad .pct{color:var(--bad)}
+.prog .gira{width:18px;height:18px;border:3px solid var(--line);border-top-color:var(--acc2);border-radius:50%;animation:gira .8s linear infinite;flex:none;align-self:center}
+.prog.ok .gira,.prog.bad .gira{display:none}
+@keyframes gira{to{transform:rotate(360deg)}}@keyframes brilho{from{background-position:200% 0}to{background-position:-200% 0}}
+nav .ponto{display:inline-block;width:8px;height:8px;border-radius:50%;background:#7cf0a8;margin-left:6px;vertical-align:middle;animation:pisca 1s ease-in-out infinite}
+@keyframes pisca{50%{opacity:.2}}
+</style>
 <section id="exec">
+  <div class="prog" id="prog" hidden>
+    <div class="l1"><span class="pct" id="pPct">0%</span><span class="gira"></span><span class="fase" id="pFase">Preparando</span></div>
+    <div class="bar"><div class="fill" id="pFill"></div></div>
+    <div class="mut" id="pInfo"></div>
+  </div>
   <div class="row" style="margin-top:0;justify-content:space-between">
     <h2 id="execTitulo">Nenhuma execução ainda</h2>
     <button id="btnStop" hidden>Parar</button>
@@ -222,6 +243,8 @@ var Engine = (function(){
     var versoes = [];
     var passos = 0;
     var log = function(e){ if (o.log) o.log(e); };
+    var i = 0;
+    var prog = function(fase, ai){ if (o.progress) o.progress({ feitas: i + (fase === 'criando' ? 0 : 1), total: revs.length + 1, fase: fase, ai: ai }); };
 
     function callAI(ai, sys, user){
       if (o.shouldStop && o.shouldStop()) throw fatal('Execução interrompida.');
@@ -251,19 +274,21 @@ var Engine = (function(){
     var comuns = { criterios: fill(P.criterios, V), formato_corrigido: P.formato };
 
     log({ k: 'info', ai: author.nome, msg: 'Criando o trabalho' });
+    prog('criando', author.nome);
     var g = await ask(author, autorSys, P.gerar, comuns, false);
     var trabalho = nova(norm(g.raw), author.nome, 'versão inicial');
     log({ k: 'info', ai: author.nome, msg: 'Trabalho criado', raw: trabalho });
 
     async function corrigir(lista, origem){
+      prog('corrigindo', author.nome);
       var r = await ask(author, autorSys, P.corrigir, Object.assign({}, comuns, { trabalho: trabalho, erros: fmtErros(lista), origem: origem }), true);
       if (r.data.versao_corrigida == null) throw new Error('A autora não devolveu a versão corrigida');
       return { texto: norm(r.data.versao_corrigida), resumo: r.data.resumo || '' };
     }
 
-    var i = 0;
     while (i < revs.length) {
       var r = revs[i], st = status[i], rev;
+      prog('revisando', r.nome);
       try {
         rev = await ask(r, P.revSys, P.revisar, Object.assign({}, comuns, { trabalho: trabalho, numero: i + 1 }), true);
       } catch (e) {
@@ -283,6 +308,7 @@ var Engine = (function(){
 
       // A autora responde a cada erro
       var resp;
+      prog('respondendo', author.nome);
       try {
         resp = await ask(author, autorSys, P.responder, Object.assign({}, comuns, { trabalho: trabalho, revisora: r.nome, erros: fmtErros(erros) }), true);
       } catch (e) { if (e.fatal) throw e; throw fatal('A autora não conseguiu responder: ' + e.message); }
@@ -311,6 +337,7 @@ var Engine = (function(){
         var j = i + 1, julgado = false;
         while (j < revs.length && !julgado) {
           try {
+            prog('julgando', revs[j].nome);
             var jr = await ask(revs[j], P.revSys, P.julgar, Object.assign({}, comuns, { trabalho: trabalho, revisora: r.nome, contestacoes: fmtErros(contestados) }), true);
             var ds = Array.isArray(jr.data.decisoes) ? jr.data.decisoes : [];
             var procedem = contestados.filter(function(c, k){
@@ -335,6 +362,7 @@ var Engine = (function(){
         }
         if (!julgado) {
           log({ k: 'warn', ai: 'Você', msg: 'Sem IA para julgar: decisão sua' });
+          prog('decidindo', 'Você');
           var escolhidos = await o.decide({ contestados: contestados, trabalho: trabalho, revisora: r.nome });
           if (escolhidos && escolhidos.length) {
             var c2 = await corrigir(escolhidos, 'O usuário julgou que estes erros PROCEDEM. A correção é obrigatória.');
@@ -354,6 +382,7 @@ var Engine = (function(){
       i++;
     }
 
+    i = revs.length; prog('fim', '');
     log({ k: 'ok', ai: 'Sistema', msg: 'Cadeia concluída' });
     return { trabalho: trabalho, status: status, versoes: versoes };
   }
@@ -749,6 +778,44 @@ function decide(info){
   });
 }
 
+/* ---------- Progresso ---------- */
+const FASES = {criando:'está criando as questões', revisando:'está revisando', respondendo:'está analisando os erros apontados', julgando:'está julgando a divergência', corrigindo:'está corrigindo', decidindo:'precisa decidir: veja a janela aberta', fim:''};
+let pEstado = null, pTimer = null, pInicio = 0;
+function tempo(){ const s = Math.floor((Date.now() - pInicio) / 1000); return Math.floor(s / 60) + 'min ' + String(s % 60).padStart(2, '0') + 's'; }
+function progresso(e){
+  pEstado = e;
+  // dentro de cada etapa, a barra avança devagar para mostrar que está vivo
+  const base = e.feitas / e.total, passo = 1 / e.total;
+  const pct = e.fase === 'fim' ? 100 : Math.min(99, Math.round((base + passo * (e.fase === 'revisando' || e.fase === 'criando' ? 0.15 : 0.5)) * 100));
+  $('pPct').textContent = pct + '%';
+  $('pFill').style.width = pct + '%';
+  $('pFase').textContent = e.fase === 'fim' ? 'Concluído' : e.ai + ' ' + FASES[e.fase];
+  document.title = (e.fase === 'fim' ? '✓ ' : '(' + pct + '%) ') + 'Revisão em Cadeia';
+  infoProg();
+}
+function infoProg(){
+  if (!pEstado) return;
+  const etapa = Math.min(pEstado.feitas + 1, pEstado.total);
+  $('pInfo').textContent = (pEstado.fase === 'fim' ? 'Tempo total: ' : 'Etapa ' + etapa + ' de ' + pEstado.total + ' · ') + tempo();
+}
+function progInicio(n){
+  pInicio = Date.now(); pEstado = null;
+  $('prog').hidden = false; $('prog').className = 'prog';
+  $('pPct').textContent = '0%'; $('pFill').style.width = '0%'; $('pFase').textContent = 'Preparando'; $('pInfo').textContent = '';
+  clearInterval(pTimer); pTimer = setInterval(infoProg, 1000);
+  document.querySelector('nav [data-t=exec]').innerHTML = 'Execução<span class="ponto"></span>';
+}
+function progFim(ok, msg){
+  clearInterval(pTimer);
+  $('prog').className = 'prog ' + (ok ? 'ok' : 'bad');
+  if (ok) { $('pPct').textContent = '100%'; $('pFill').style.width = '100%'; }
+  $('pFase').textContent = msg;
+  infoProg();
+  document.title = (ok ? '✓ ' : '✕ ') + 'Revisão em Cadeia';
+  document.querySelector('nav [data-t=exec]').textContent = 'Execução';
+  try { navigator.vibrate && navigator.vibrate(ok ? [120, 80, 120] : 300); } catch(e){}
+}
+
 /* ---------- Execução ---------- */
 let parar = false, rodando = false;
 $('btnStop').addEventListener('click', () => { parar = true; $('btnStop').textContent = 'Parando...'; });
@@ -785,22 +852,26 @@ async function iniciar(){
   $('log').innerHTML = ''; $('res').innerHTML = ''; $('chips').innerHTML = '';
   $('execTitulo').textContent = 'Em andamento';
   avisar = addLog;
+  progInicio(ativos.length);
   aba('exec');
   try {
     const out = await Engine.run({
       ais: ativos, modo, vars, prompts: promptsDe(modo),
       settings: {maxRodadas: +$('maxRodadas').value || 2, confirmar: $('confirmar').checked},
-      call: callAPI, manual, decide, log: addLog, shouldStop: () => parar
+      call: callAPI, manual, decide, log: addLog, progress: progresso, shouldStop: () => parar
     });
     chips(out.status);
     const aprov = out.status.filter(s => /aprovou/.test(s.estado)).length;
     $('execTitulo').textContent = `Concluído: ${aprov} de ${out.status.length} revisora(s) aprovaram`;
     renderResultado(out, modo);
+    setTimeout(() => $('res').scrollIntoView({behavior:'smooth', block:'start'}), 400);
+    progFim(true, 'Concluído: ' + aprov + ' de ' + out.status.length + ' revisora(s) aprovaram. Resultado logo abaixo');
     store.set('ultimo', {trabalho: out.trabalho, status: out.status, modo, quando: new Date().toLocaleString('pt-BR')});
   } catch(e) {
     addLog({k:'bad', ai:'Sistema', msg: e.message});
     if (/503|high demand|overloaded|429|cota/i.test(e.message)) addLog({k:'info', ai:'Dica', msg:'A autora está sobrecarregada ou sem cota agora. Espere alguns minutos e tente de novo, ou, na aba IAs, suba outra IA para o primeiro lugar.'});
     $('execTitulo').textContent = 'Parou: ' + e.message;
+    progFim(false, 'Parou: veja o motivo no histórico');
   } finally {
     rodando = false; $('btnRun').disabled = false; $('btnStop').hidden = true;
     try { lock && lock.release(); } catch(e){}
