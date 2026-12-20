@@ -402,16 +402,6 @@ async function http(url, opts){
   }
   return data;
 }
-async function callAPI(ai, sys, user){
-  const tries = 2;
-  for (let t = 1; ; t++) {
-    try { return await callOnce(ai, sys, user); }
-    catch(e){
-      if (t >= tries || (e.status && e.status < 500 && e.status !== 429)) throw e;
-      await new Promise(r => setTimeout(r, e.status === 429 ? 8000 : 2500));
-    }
-  }
-}
 const chaveDe = ai => String(ai.chave || '').trim();
 async function listModels(ai){
   const k = chaveDe(ai); if (!k) throw new Error('Cole a chave primeiro');
@@ -431,7 +421,7 @@ async function listModels(ai){
   return ms.map(m => m.id || m.name).filter(id => id && !/whisper|tts|guard|embed|moderation|dall|image|audio|transcribe|realtime|search|sora/i.test(id));
 }
 function melhorModelo(ai, ids){
-  const pref = ai.tipo === 'gemini' ? [/flash-latest$/, /pro-latest$/, /flash(?!.*lite)/, /flash/, /pro/]
+  const pref = ai.tipo === 'gemini' ? [/flash-latest$/, /flash(?!.*lite)(?!.*preview)/, /flash-lite-latest$/, /flash(?!.*preview)/, /flash/, /gemma/, /pro/]
     : /openrouter/.test(ai.url || '') ? [/^openrouter\/free$/]
     : /groq/.test(ai.url || '') ? [/llama.*70b/, /gpt-oss-120b/, /llama/, /qwen/, /kimi/]
     : [/mini/, /chat/, /./];
@@ -439,6 +429,37 @@ function melhorModelo(ai, ids){
   return ids[0];
 }
 const modeloInvalido = e => e.status === 404 || /model.*(not|n[aã]o).*(found|exist|encontrad)|not a valid model|does not exist|unknown model|invalid model|no endpoints found|decommissioned|deprecated/i.test(e.message);
+let avisar = null; // registra no histórico as novas tentativas
+const espera = ms => new Promise(r => setTimeout(r, ms));
+const sobrecarga = e => e.status === 429 || e.status >= 500 || /high demand|overloaded|unavailable|capacity|try again later/i.test(e.message);
+const reserva = {}; // modelo substituto usado nesta sessão, por IA
+async function tentar(ai, sys, user){
+  const pausas = [5000, 12000, 25000];
+  for (let t = 0; ; t++) {
+    try { return await callOnce(ai, sys, user); }
+    catch(e){
+      if (!sobrecarga(e) || t >= pausas.length) throw e;
+      if (avisar) avisar({k:'warn', ai: ai.nome, msg: 'Servidor ocupado (' + (e.status || 'erro') + '). Tentando de novo em ' + pausas[t] / 1000 + 's'});
+      await espera(pausas[t]);
+    }
+  }
+}
+async function callAPI(ai, sys, user){
+  const alvo = reserva[ai.id] ? Object.assign({}, ai, {modelo: reserva[ai.id]}) : ai;
+  try { return await tentar(alvo, sys, user); }
+  catch(e){
+    if (!sobrecarga(e) && !modeloInvalido(e)) throw e;
+    let ids = [];
+    try { ids = await listModels(ai); } catch(x){ throw e; }
+    const usados = [ai.modelo, reserva[ai.id]];
+    const outros = ids.filter(id => !usados.includes(id));
+    const alt = melhorModelo(ai, outros);
+    if (!alt) throw e;
+    if (avisar) avisar({k:'warn', ai: ai.nome, msg: 'O modelo ' + alvo.modelo + ' não respondeu. Usando ' + alt + ' no lugar'});
+    reserva[ai.id] = alt;
+    return await tentar(Object.assign({}, ai, {modelo: alt}), sys, user);
+  }
+}
 async function callOnce(ai, sys, user){
   if (!chaveDe(ai)) throw new Error('Sem chave de API');
   if (!String(ai.modelo || '').trim()) throw new Error('Modelo não escolhido. Toque em "Testar" na aba IAs para escolher automaticamente.');
@@ -763,6 +784,7 @@ async function iniciar(){
   $('btnRun').disabled = true; $('btnStop').hidden = false; $('btnStop').textContent = 'Parar';
   $('log').innerHTML = ''; $('res').innerHTML = ''; $('chips').innerHTML = '';
   $('execTitulo').textContent = 'Em andamento';
+  avisar = addLog;
   aba('exec');
   try {
     const out = await Engine.run({
@@ -777,6 +799,7 @@ async function iniciar(){
     store.set('ultimo', {trabalho: out.trabalho, status: out.status, modo, quando: new Date().toLocaleString('pt-BR')});
   } catch(e) {
     addLog({k:'bad', ai:'Sistema', msg: e.message});
+    if (/503|high demand|overloaded|429|cota/i.test(e.message)) addLog({k:'info', ai:'Dica', msg:'A autora está sobrecarregada ou sem cota agora. Espere alguns minutos e tente de novo, ou, na aba IAs, suba outra IA para o primeiro lugar.'});
     $('execTitulo').textContent = 'Parou: ' + e.message;
   } finally {
     rodando = false; $('btnRun').disabled = false; $('btnStop').hidden = true;
