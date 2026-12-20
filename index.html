@@ -395,7 +395,8 @@ async function http(url, opts){
   let data = null; try { data = JSON.parse(txt); } catch(e){}
   if (!res.ok) {
     const m = (data && (data.error && (data.error.message || data.error) || data.message)) || txt.slice(0, 200);
-    const pre = res.status === 429 ? 'Cota esgotada ou limite por minuto (429): ' : res.status === 401 || res.status === 403 ? 'Chave inválida ou sem permissão (' + res.status + '): ' : 'Erro ' + res.status + ': ';
+    const chaveRuim = /api key not valid|invalid api key|invalid_api_key|incorrect api key|missing authentication|no auth credentials|user not found/i.test(typeof m === 'string' ? m : JSON.stringify(m));
+    const pre = chaveRuim ? 'Chave inválida (confira se colou a chave inteira): ' : res.status === 429 ? 'Cota esgotada ou limite por minuto (429): ' : res.status === 401 || res.status === 403 ? 'Chave inválida ou sem permissão (' + res.status + '): ' : 'Erro ' + res.status + ': ';
     const err = new Error(pre + (typeof m === 'string' ? m : JSON.stringify(m)));
     err.status = res.status; throw err;
   }
