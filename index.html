@@ -46,6 +46,7 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink);opacity:1;f
       <button role="tab" data-t="tarefa" aria-selected="true">Tarefa</button>
       <button role="tab" data-t="ias">IAs</button>
       <button role="tab" data-t="exec">Execução</button>
+      <button role="tab" data-t="acervo">Acervo</button>
       <button role="tab" data-t="prompts">Prompts</button>
     </nav>
   </div>
@@ -90,6 +91,8 @@ main section.on{display:block}
       <div><label for="nivel">Nível</label>
         <select id="nivel"><option>Médio</option><option>Fácil</option><option>Difícil</option></select></div>
     </div>
+    <label for="assunto">Assunto (nome curto, usado para organizar o acervo)</label>
+    <input id="assunto" placeholder="Ex.: Estatuto da PM-BA">
     <label for="tema">Tema do edital (copie do edital)</label>
     <textarea id="tema" placeholder="Ex.: Lei 7.990/2001 (Estatuto dos Policiais Militares da Bahia): deveres, transgressões disciplinares..."></textarea>
     <label for="referencia">Material de referência (opcional)</label>
@@ -180,6 +183,34 @@ nav .ponto{display:inline-block;width:8px;height:8px;border-radius:50%;backgroun
   <div class="chips" id="chips"></div>
   <ul class="log" id="log"></ul>
   <div class="res" id="res"></div>
+</section>
+
+<style>
+.meta{background:var(--acc);color:#fff;border-radius:10px;padding:14px 16px;margin:12px 0}
+.meta b{font-size:18px}
+.meta button{background:#fff;color:var(--acc);border:0;font-weight:600;margin-top:8px}
+.bancas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin:12px 0}
+.banca{border:1px solid var(--line);border-radius:10px;padding:14px;background:var(--card)}
+.banca h3{margin:0;font:600 22px/1.1 Spectral,Georgia,serif}
+.banca .n{font:600 40px/1 Spectral,Georgia,serif;color:var(--acc2)}
+.banca .bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin:8px 0}
+.banca .bar i{display:block;height:100%;background:var(--acc)}
+.banca ul{margin:6px 0 10px;padding-left:18px;font-size:14px}
+.banca .row{margin-top:8px}
+.qa{border-top:1px solid var(--line);padding:8px 0;font-size:14px;display:flex;gap:8px;align-items:flex-start}
+.qa span{flex:1}
+.qa button{min-height:32px;padding:2px 10px;font-size:13px}
+</style>
+<section id="acervo">
+  <h2>Acervo de questões</h2>
+  <p class="mut">Toda cadeia concluída guarda as questões aqui, neste aparelho, separadas por banca e assunto. Quando chegar na meta, baixe o arquivo .md e suba no banco de questões.</p>
+  <div class="grid2">
+    <div><label for="metaQ">Avisar quando uma banca juntar</label><input id="metaQ" type="number" min="1" value="100"></div>
+    <div><label class="chk" style="margin-top:40px"><input type="checkbox" id="verExp"> Mostrar também as já exportadas</label></div>
+  </div>
+  <div id="acvMeta"></div>
+  <div class="bancas" id="acvBancas"></div>
+  <div id="acvLista"></div>
 </section>
 
 <section id="prompts">
@@ -642,10 +673,11 @@ function aba(t){
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-selected', b.dataset.t === t));
   document.querySelectorAll('main section').forEach(s => s.classList.toggle('on', s.id === t));
   if (t === 'prompts') renderPrompts();
+  if (t === 'acervo') renderAcervo();
 }
 
 /* ---------- Formulário da tarefa ---------- */
-const CAMPOS = ['modo','banca','cargo','tipo','quantidade','nivel','tema','referencia','pedido','maxRodadas'];
+const CAMPOS = ['modo','assunto','banca','cargo','tipo','quantidade','nivel','tema','referencia','pedido','maxRodadas'];
 const form = store.get('form', {});
 CAMPOS.forEach(id => { if (form[id] != null) $(id).value = form[id]; $(id).addEventListener('input', salvarForm); $(id).addEventListener('change', salvarForm); });
 if (form.confirmar != null) $('confirmar').checked = form.confirmar;
@@ -830,6 +862,120 @@ function decide(info){
   });
 }
 
+/* ---------- Acervo ---------- */
+let acervo = store.get('acervo', []);
+function salvarAcervo(){
+  try { localStorage.setItem('rc_acervo', JSON.stringify(acervo)); return true; }
+  catch(e){ return false; }
+}
+const norm1 = t => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
+function guardarNoAcervo(out, vars, revisoras){
+  const qs = questoesDe(out.trabalho); if (!qs) return 0;
+  const todas = out.status.every(s => /aprovou/.test(s.estado));
+  const ressalva = out.status.filter(s => !/aprovou/.test(s.estado)).map(s => s.nome + ': ' + s.estado).join('; ');
+  const ja = new Set(acervo.map(q => norm1(q.enunciado)));
+  const hoje = new Date(), dia = hoje.toLocaleDateString('pt-BR');
+  let n = 0;
+  qs.forEach(q => {
+    if (!q || !q.enunciado || ja.has(norm1(q.enunciado))) return;
+    n++;
+    acervo.push({
+      id: 'rc-' + hoje.toISOString().slice(0, 10).replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 7),
+      banca: bancaDe(vars), cargo: vars.cargo || '', assunto: (vars.assunto || '').trim() || q.topico_edital || 'Sem assunto',
+      topico: q.topico_edital || '', nivel: vars.nivel || '', formato: vars.tipo || '',
+      enunciado: q.enunciado, alternativas: q.alternativas || {}, gabarito: q.gabarito, comentario: q.comentario || '', fundamento: q.fundamento || '',
+      revisoras: revisoras, situacao: todas ? 'Aprovada por todas as revisoras' : 'Com ressalvas: ' + ressalva,
+      data: dia, exportada: false
+    });
+  });
+  if (!salvarAcervo()) { acervo.splice(acervo.length - n, n); throw new Error('A memória do app encheu. Baixe e marque como exportadas as questões do acervo, depois remova as exportadas.'); }
+  return n;
+}
+const bancaDe = v => (v.banca && v.banca !== 'não informada' ? v.banca : 'Sem banca').trim().toUpperCase();
+const pendentes = () => acervo.filter(q => !q.exportada);
+function porBanca(lista){
+  const m = {};
+  lista.forEach(q => { (m[q.banca] = m[q.banca] || []).push(q); });
+  return m;
+}
+function avisoMeta(){
+  const meta = Math.max(1, +$('metaQ').value || 100);
+  return Object.entries(porBanca(pendentes())).filter(([b, l]) => l.length >= meta).map(([b, l]) => ({banca: b, n: l.length, meta}));
+}
+function gerarMD(banca, lista){
+  const agora = new Date().toLocaleString('pt-BR');
+  const assuntos = {};
+  lista.forEach(q => { (assuntos[q.assunto] = assuntos[q.assunto] || []).push(q); });
+  const nomes = Object.keys(assuntos).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  let md = `# Banca: ${banca}\n\n`;
+  md += `- **Total de questões:** ${lista.length}\n- **Assuntos:** ${nomes.length}\n- **Gerado em:** ${agora}\n- **Origem:** Revisão em Cadeia\n\n`;
+  md += `## Sumário\n\n` + nomes.map(a => `- ${a} (${assuntos[a].length})`).join('\n') + '\n\n---\n\n';
+  let num = 0;
+  nomes.forEach(a => {
+    md += `## Assunto: ${a}\n\n`;
+    assuntos[a].forEach(q => {
+      num++;
+      md += `### Questão ${num}\n\n`;
+      md += `- **ID:** ${q.id}\n- **Banca:** ${q.banca}\n- **Cargo:** ${q.cargo || '-'}\n- **Assunto:** ${q.assunto}\n- **Tópico do edital:** ${q.topico || '-'}\n- **Nível:** ${q.nivel || '-'}\n- **Formato:** ${q.formato || '-'}\n- **Data:** ${q.data}\n- **Revisada por:** ${(q.revisoras || []).join(', ') || '-'}\n- **Situação:** ${q.situacao}\n\n`;
+      md += `**Enunciado**\n\n${q.enunciado}\n\n**Alternativas**\n\n` + Object.entries(q.alternativas).map(([l, t]) => `- ${l}) ${t}`).join('\n') + '\n\n';
+      md += `**Gabarito:** ${q.gabarito}\n\n**Comentário**\n\n${q.comentario}\n\n`;
+      if (q.fundamento) md += `**Fundamento:** ${q.fundamento}\n\n`;
+      md += '---\n\n';
+    });
+  });
+  return md;
+}
+async function baixarMD(banca){
+  const lista = (($('verExp').checked ? acervo : pendentes())).filter(q => q.banca === banca);
+  if (!lista.length) return;
+  const md = gerarMD(banca, lista);
+  const nome = 'questoes-' + banca.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + new Date().toISOString().slice(0, 10) + '.md';
+  const arq = new Blob([md], {type: 'text/markdown'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(arq); a.download = nome; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  acvPergunta = {banca, ids: lista.map(q => q.id), nome};
+  renderAcervo();
+}
+let acvPergunta = null;
+function renderAcervo(){
+  const vis = $('verExp').checked ? acervo : pendentes();
+  const mapa = porBanca(vis), meta = Math.max(1, +$('metaQ').value || 100);
+  const metas = avisoMeta();
+  $('acvMeta').innerHTML = (acvPergunta ? `<div class="note"><b>Baixei o arquivo ${esc(acvPergunta.nome)}.</b> Depois de subir as questões no banco, marque como exportadas para elas não entrarem no próximo arquivo.<div class="row"><button class="pri" data-acv="exp">Marcar ${acvPergunta.ids.length} como exportadas</button><button data-acv="naoexp">Ainda não</button></div></div>` : '') +
+    metas.map(m => `<div class="meta"><b>Meta atingida: ${esc(m.banca)} tem ${m.n} questões novas.</b><br>Está na hora de baixar o arquivo e subir no banco.<br><button data-acv="md" data-b="${esc(m.banca)}">Baixar arquivo .md de ${esc(m.banca)}</button></div>`).join('');
+  const bancas = Object.keys(mapa).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  $('acvBancas').innerHTML = bancas.length ? bancas.map(b => {
+    const l = mapa[b], ass = {};
+    l.forEach(q => ass[q.assunto] = (ass[q.assunto] || 0) + 1);
+    const pend = l.filter(q => !q.exportada).length;
+    return `<div class="banca"><h3>${esc(b)}</h3><div class="n">${l.length}</div><span class="mut">questões${$('verExp').checked ? ' (' + pend + ' novas)' : ' novas'} · meta ${meta}</span>
+      <div class="bar"><i style="width:${Math.min(100, pend / meta * 100)}%"></i></div>
+      <ul>${Object.entries(ass).sort((x, y) => y[1] - x[1]).map(([a, n]) => `<li>${esc(a)}: ${n}</li>`).join('')}</ul>
+      <div class="row"><button class="pri" data-acv="md" data-b="${esc(b)}">Baixar .md</button><button data-acv="ver" data-b="${esc(b)}">Ver questões</button></div></div>`;
+  }).join('') : '<p class="mut">O acervo está vazio. Rode uma cadeia de questões e elas aparecem aqui.</p>';
+  if (acvVer && mapa[acvVer]) {
+    $('acvLista').innerHTML = `<h2 style="margin-top:20px">${esc(acvVer)}</h2>` + mapa[acvVer].map(q => `<div class="qa"><span><b>${esc(q.assunto)}</b> · ${esc(q.data)}${q.exportada ? ' · exportada' : ''}<br>${esc(String(q.enunciado).slice(0, 160))}${String(q.enunciado).length > 160 ? '…' : ''}</span><button data-acv="del" data-id="${esc(q.id)}">Remover</button></div>`).join('') +
+      (acervo.some(q => q.exportada) ? '<div class="row"><button data-acv="limpar">Apagar do aparelho as já exportadas</button></div>' : '');
+  } else $('acvLista').innerHTML = '';
+}
+let acvVer = null;
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-acv]'); if (!b) return;
+  const a = b.dataset.acv;
+  if (a === 'md') baixarMD(b.dataset.b);
+  else if (a === 'ver') { acvVer = acvVer === b.dataset.b ? null : b.dataset.b; renderAcervo(); }
+  else if (a === 'del') { acervo = acervo.filter(q => q.id !== b.dataset.id); salvarAcervo(); renderAcervo(); }
+  else if (a === 'exp') { const s = new Set(acvPergunta.ids); acervo.forEach(q => { if (s.has(q.id)) q.exportada = true; }); salvarAcervo(); acvPergunta = null; renderAcervo(); }
+  else if (a === 'naoexp') { acvPergunta = null; renderAcervo(); }
+  else if (a === 'limpar') {
+    if (b.dataset.ok) { acervo = acervo.filter(q => !q.exportada); salvarAcervo(); renderAcervo(); }
+    else { b.dataset.ok = 1; b.textContent = 'Toque de novo para confirmar'; }
+  }
+});
+$('metaQ').value = store.get('metaQ', 100);
+$('metaQ').addEventListener('input', () => { store.set('metaQ', +$('metaQ').value || 100); renderAcervo(); });
+$('verExp').addEventListener('change', renderAcervo);
+
 /* ---------- Progresso ---------- */
 const FASES = {criando:'está criando as questões', revisando:'está revisando', respondendo:'está analisando os erros apontados', julgando:'está julgando a divergência', corrigindo:'está corrigindo', decidindo:'precisa decidir: veja a janela aberta', fim:''};
 let pEstado = null, pTimer = null, pInicio = 0;
@@ -933,6 +1079,15 @@ async function iniciar(){
     const aprov = out.status.filter(s => /aprovou/.test(s.estado)).length;
     $('execTitulo').textContent = `Concluído: ${aprov} de ${out.status.length} revisora(s) aprovaram`;
     renderResultado(out, modo);
+    if (modo === 'questoes') {
+      try {
+        const n = guardarNoAcervo(out, Object.assign({assunto: $('assunto').value}, vars), out.status.filter(s => /aprovou/.test(s.estado)).map(s => s.nome));
+        const bc = bancaDe(vars), pend = pendentes().filter(q => q.banca === bc).length;
+        addLog({k:'info', ai:'Acervo', msg: n + ' questão(ões) guardada(s). ' + bc + ' agora tem ' + pend + ' nova(s) no acervo.'});
+        if (avisoMeta().length) document.querySelector('nav [data-t=acervo]').innerHTML = 'Acervo<span class="ponto"></span>';
+        avisoMeta().forEach(m => addLog({k:'ok', ai:'Acervo', msg: 'Meta atingida: ' + m.banca + ' tem ' + m.n + ' questões. Abra a aba Acervo para baixar o arquivo .md'}));
+      } catch(err){ addLog({k:'bad', ai:'Acervo', msg: err.message}); }
+    }
     setTimeout(() => $('res').scrollIntoView({behavior:'smooth', block:'start'}), 400);
     progFim(true, 'Concluído: ' + aprov + ' de ' + out.status.length + ' revisora(s) aprovaram. Resultado logo abaixo');
     store.set('ultimo', {trabalho: out.trabalho, status: out.status, modo, quando: new Date().toLocaleString('pt-BR')});
@@ -984,6 +1139,7 @@ function renderResultado(out, modo){
 
 addEventListener('beforeunload', e => { if (rodando) { e.preventDefault(); e.returnValue = ''; } });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if (avisoMeta().length) document.querySelector('nav [data-t=acervo]').innerHTML = 'Acervo<span class="ponto"></span>';
 /* Mostra a última execução salva */
 const ult = store.get('ultimo', null);
 if (ult) { $('execTitulo').textContent = 'Última execução: ' + ult.quando; chips(ult.status); renderResultado(ult, ult.modo); }
