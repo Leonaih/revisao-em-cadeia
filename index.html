@@ -46,6 +46,7 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink);opacity:1;f
       <button role="tab" data-t="tarefa" aria-selected="true">Tarefa</button>
       <button role="tab" data-t="ias">IAs</button>
       <button role="tab" data-t="exec">Execução</button>
+      <button role="tab" data-t="fila">Fila</button>
       <button role="tab" data-t="acervo">Acervo</button>
       <button role="tab" data-t="prompts">Prompts</button>
     </nav>
@@ -201,6 +202,49 @@ nav .ponto{display:inline-block;width:8px;height:8px;border-radius:50%;backgroun
 .qa span{flex:1}
 .qa button{min-height:32px;padding:2px 10px;font-size:13px}
 </style>
+<style>
+.fl{list-style:none;padding:0;margin:12px 0}
+.fl li{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:15px;align-items:flex-start}
+.fl .ic{flex:none;width:22px;text-align:center;font-weight:700}
+.fl li.ok .ic{color:var(--ok)}.fl li.erro .ic{color:var(--bad)}.fl li.rodando .ic{color:var(--acc2)}
+.fl li span:last-child{flex:1}
+.fbig{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.fbig b{font:600 34px/1 Spectral,Georgia,serif;color:var(--acc2)}
+.niveis{display:flex;gap:16px;flex-wrap:wrap;margin-top:6px}
+</style>
+<section id="fila">
+  <h2>Fila automática</h2>
+  <p class="mut">Cole os assuntos do edital. O app roda uma cadeia por assunto e nível, uma atrás da outra, e guarda tudo no Acervo. Banca, cargo, formato e material de referência vêm da aba Tarefa.</p>
+  <div class="note" id="filaBase"></div>
+  <label for="filaTxt">Assuntos (um por linha)</label>
+  <textarea id="filaTxt" style="min-height:200px" placeholder="Estatuto da PM-BA
+- Deveres e obrigações do policial militar
+- Transgressões disciplinares
+- Recompensas e punições
+Direitos Humanos
+- Declaração Universal dos Direitos Humanos
+Direito Penal | Crimes contra a administração pública"></textarea>
+  <p class="mut">Uma linha sem traço é um assunto. As linhas com traço logo abaixo dela são subtemas desse assunto, e cada subtema vira um item da fila. Um assunto sem subtemas vira um item sozinho. Para detalhar o tema, use uma barra: <code>Assunto | o que cobrar</code>.</p>
+  <div class="grid2">
+    <div><label for="filaQtd">Questões por item e por nível</label><input id="filaQtd" type="number" min="1" max="15" value="5"></div>
+    <div><label for="filaPausa">Pausa entre itens (segundos)</label><input id="filaPausa" type="number" min="0" max="600" value="20"></div>
+  </div>
+  <label>Níveis</label>
+  <div class="niveis">
+    <label class="chk" style="margin:0"><input type="checkbox" id="nvF" checked> Fácil</label>
+    <label class="chk" style="margin:0"><input type="checkbox" id="nvM" checked> Médio (intermediário)</label>
+    <label class="chk" style="margin:0"><input type="checkbox" id="nvD" checked> Difícil</label>
+  </div>
+  <div class="note" id="filaResumo"></div>
+  <div class="row">
+    <button class="pri" id="filaGo">Montar e iniciar a fila</button>
+    <button id="filaPausar" hidden>Pausar depois do item atual</button>
+    <button id="filaLimpar">Limpar fila</button>
+  </div>
+  <div id="filaStatus" style="margin-top:16px"></div>
+  <ul class="fl" id="filaLista"></ul>
+</section>
+
 <section id="acervo">
   <h2>Acervo de questões</h2>
   <p class="mut">Toda cadeia concluída guarda as questões aqui, neste aparelho, separadas por banca e assunto. Quando chegar na meta, baixe o arquivo .md e suba no banco de questões.</p>
@@ -674,6 +718,7 @@ function aba(t){
   document.querySelectorAll('main section').forEach(s => s.classList.toggle('on', s.id === t));
   if (t === 'prompts') renderPrompts();
   if (t === 'acervo') renderAcervo();
+  if (t === 'fila') renderFila();
 }
 
 /* ---------- Formulário da tarefa ---------- */
@@ -976,6 +1021,120 @@ $('metaQ').value = store.get('metaQ', 100);
 $('metaQ').addEventListener('input', () => { store.set('metaQ', +$('metaQ').value || 100); renderAcervo(); });
 $('verExp').addEventListener('change', renderAcervo);
 
+/* ---------- Fila ---------- */
+let fila = store.get('fila', {jobs: []});
+fila.jobs.forEach(j => { if (j.status === 'rodando') j.status = 'pendente'; });
+let filaRodando = false, filaPausar = false, filaEspera = null, filaLock = null;
+const salvarFila = () => store.set('fila', fila);
+['filaTxt','filaQtd','filaPausa'].forEach(id => { const v = store.get(id, null); if (v != null) $(id).value = v; $(id).addEventListener('input', () => { store.set(id, $(id).value); resumoFila(); }); });
+['nvF','nvM','nvD'].forEach(id => { const v = store.get(id, null); if (v != null) $(id).checked = v; $(id).addEventListener('change', () => { store.set(id, $(id).checked); resumoFila(); }); });
+
+function lerAssuntos(txt){
+  const itens = []; let atual = null, filhos = 0;
+  const fecha = () => { if (atual && !filhos) itens.push({assunto: atual.nome, tema: atual.tema}); };
+  String(txt).split(/\n/).map(l => l.trim()).filter(Boolean).forEach(l => {
+    const sub = /^([-•*–]\s*|\d+(\.\d+)+[.)]?\s+)/.test(l);
+    const limpo = l.replace(/^([-•*–]\s*|\d+(\.\d+)*[.)]\s+|\d+(\.\d+)+\s+)/, '').trim();
+    if (!limpo) return;
+    const [nome, det] = limpo.split('|').map(x => x.trim());
+    if (sub && atual) { filhos++; itens.push({assunto: atual.nome, tema: atual.nome + ': ' + nome + (det ? ' (' + det + ')' : '')}); }
+    else { fecha(); atual = {nome, tema: det ? nome + ': ' + det : nome}; filhos = 0; }
+  });
+  fecha();
+  return itens;
+}
+function niveisEscolhidos(){ return [['nvF','Fácil'],['nvM','Médio'],['nvD','Difícil']].filter(([id]) => $(id).checked).map(x => x[1]); }
+function taxaSeg(){ const h = store.get('tempos', []); return h.length ? h.reduce((s, x) => s + x.seg / (x.q * x.ias), 0) / h.length : SEG_PADRAO; }
+function fmtTempo(seg){ seg = Math.round(seg); if (seg < 60) return seg + 's'; const m = Math.round(seg / 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0'); }
+function resumoFila(){
+  $('filaBase').innerHTML = `<b>Vai usar:</b> banca ${esc($('banca').value || 'não informada')} · cargo ${esc($('cargo').value || 'não informado')} · ${esc($('tipo').value)}${$('referencia').value.trim() ? ' · com material de referência' : ''}. <span class="mut">Para mudar, vá na aba Tarefa.</span>`;
+  const itens = lerAssuntos($('filaTxt').value), nv = niveisEscolhidos(), q = Math.max(1, +$('filaQtd').value || 5);
+  const nIas = Math.max(2, ias.filter(a => a.ativo).length), jobs = itens.length * nv.length;
+  const seg = jobs * (taxaSeg() * q * nIas + (+$('filaPausa').value || 0));
+  $('filaResumo').innerHTML = itens.length && nv.length
+    ? `<b>${itens.length} assunto(s) × ${nv.length} nível(is) = ${jobs} itens, ${jobs * q} questões.</b> Tempo previsto, se todas aprovarem: cerca de ${fmtTempo(seg)}. <span class="mut">Lembre que as cotas grátis têm limite por dia: filas grandes podem precisar de mais de um dia.</span>`
+    : 'Cole os assuntos e marque pelo menos um nível.';
+}
+function renderFila(){
+  resumoFila();
+  const J = fila.jobs, ok = J.filter(j => j.status === 'ok'), erro = J.filter(j => j.status === 'erro' && j.tentativas >= 3), pend = J.filter(j => j.status !== 'ok' && !(j.status === 'erro' && j.tentativas >= 3));
+  const qs = ok.reduce((s, j) => s + (j.n || 0), 0);
+  $('filaPausar').hidden = !filaRodando;
+  $('filaGo').textContent = filaRodando ? 'Fila em andamento' : pend.length && J.length ? 'Retomar a fila (' + pend.length + ' restantes)' : 'Montar e iniciar a fila';
+  $('filaGo').disabled = filaRodando;
+  $('filaStatus').innerHTML = J.length ? `<div class="fbig"><b>${ok.length} de ${J.length}</b><span>itens concluídos · ${qs} questões no Acervo${erro.length ? ' · ' + erro.length + ' com erro' : ''}</span></div>
+    <div class="prog" style="position:static;border:0;padding:6px 0"><div class="bar"><div class="fill" style="width:${J.length ? ok.length / J.length * 100 : 0}%;${filaRodando ? '' : 'animation:none;background-image:none'}"></div></div>
+    <div class="mut">${filaEspera ? esc(filaEspera) : filaRodando ? 'Rodando: acompanhe os detalhes na aba Execução' : pend.length ? (fila.motivo ? esc(fila.motivo) : 'Fila pausada') : 'Fila concluída'}${pend.length ? ' · restam cerca de ' + fmtTempo(pend.length * (taxaSeg() * (pend[0].qtd || 5) * Math.max(2, ias.filter(a => a.ativo).length) + (+$('filaPausa').value || 0))) : ''}</div></div>` : '';
+  const ic = {pendente:'○', rodando:'▶', ok:'✓', erro:'!'};
+  $('filaLista').innerHTML = J.map(j => `<li class="${j.status}"><span class="ic">${ic[j.status]}</span><span><b>${esc(j.assunto)}</b>${j.tema !== j.assunto ? ' › ' + esc(j.tema.replace(j.assunto + ': ', '')) : ''} · ${esc(j.nivel)}<br><span class="mut">${j.status === 'ok' ? (j.n || 0) + ' questões guardadas' : j.status === 'erro' ? (j.tentativas >= 3 ? 'Falhou 3 vezes: ' : 'Falhou, vai tentar de novo: ') + esc(j.erro || '') : j.status === 'rodando' ? 'Em andamento' : 'Aguardando'}</span></span></li>`).join('');
+}
+function esperar(seg, msg){
+  return new Promise(ok => {
+    let r = seg;
+    const tick = () => {
+      if (filaPausar || r <= 0) { clearInterval(t); filaEspera = null; renderFila(); return ok(); }
+      filaEspera = msg + ' ' + fmtTempo(r); renderFila(); r--;
+    };
+    const t = setInterval(tick, 1000); tick();
+  });
+}
+const pareceCota = m => /429|cota|quota|rate|limit|503|high demand|overloaded|sem conex/i.test(m || '');
+async function rodarFila(){
+  if (filaRodando || rodando) return;
+  filaRodando = true; filaPausar = false; fila.motivo = ''; $('filaPausar').textContent = 'Pausar depois do item atual';
+  try { filaLock = await navigator.wakeLock.request('screen'); } catch(e){}
+  renderFila();
+  let falhasSeguidas = 0;
+  while (true) {
+    const j = fila.jobs.find(x => x.status === 'pendente') || fila.jobs.find(x => x.status === 'erro' && x.tentativas < 3);
+    if (!j || filaPausar) break;
+    j.status = 'rodando'; salvarFila(); renderFila();
+    const r = await iniciar(j);
+    if (r.ok) { j.status = 'ok'; j.n = r.n; j.erro = ''; falhasSeguidas = 0; }
+    else if (/interrompida/i.test(r.erro || '')) { j.status = 'pendente'; filaPausar = true; }
+    else { j.status = 'erro'; j.erro = r.erro; j.tentativas = (j.tentativas || 0) + 1; falhasSeguidas++; }
+    salvarFila(); renderFila();
+    if (r.fatal) { fila.motivo = r.erro; salvarFila(); break; }
+    if (falhasSeguidas >= 3) {
+      if (pareceCota(r.erro)) { falhasSeguidas = 0; await esperar(15 * 60, 'Várias falhas seguidas, provavelmente cota ou servidores cheios. Tentando de novo em'); continue; }
+      filaEspera = null; fila.motivo = 'Parou depois de 3 falhas seguidas. Último erro: ' + r.erro + '. Confira as IAs e toque em Retomar.'; salvarFila(); break;
+    }
+    const resta = fila.jobs.some(x => x.status === 'pendente' || (x.status === 'erro' && x.tentativas < 3));
+    if (!resta) break;
+    if (!r.ok && pareceCota(r.erro)) await esperar(120, 'O item falhou por limite de uso. Próximo em');
+    else await esperar(Math.max(0, +$('filaPausa').value || 0), 'Próximo item em');
+  }
+  filaRodando = false; filaEspera = null;
+  try { filaLock && filaLock.release(); } catch(e){}
+  const fim = !fila.jobs.some(x => x.status === 'pendente' || (x.status === 'erro' && x.tentativas < 3));
+  document.title = (fim ? '✓ Fila concluída · ' : 'Fila pausada · ') + 'Revisão em Cadeia';
+  try { navigator.vibrate && navigator.vibrate(fim ? [200, 100, 200, 100, 200] : 300); } catch(e){}
+  aba('fila');
+}
+$('filaGo').addEventListener('click', () => {
+  if (filaRodando) return;
+  const pend = fila.jobs.some(j => j.status === 'pendente' || (j.status === 'erro' && j.tentativas < 3));
+  if (!pend) {
+    const itens = lerAssuntos($('filaTxt').value), nv = niveisEscolhidos(), q = Math.max(1, +$('filaQtd').value || 5);
+    if (!itens.length || !nv.length) { $('filaTxt').focus(); return; }
+    if (ias.filter(a => a.ativo).length < 2) { aba('ias'); return; }
+    let pos = 0;
+    fila = {jobs: [], criada: new Date().toLocaleString('pt-BR')};
+    itens.forEach(it => nv.forEach(n => fila.jobs.push({id: Math.random().toString(36).slice(2, 8), pos: ++pos, assunto: it.assunto, tema: it.tema, nivel: n, qtd: q, status: 'pendente', tentativas: 0})));
+    salvarFila();
+  }
+  rodarFila();
+});
+$('filaPausar').addEventListener('click', () => { filaPausar = true; $('filaPausar').textContent = 'Pausa pedida: termina o item atual'; });
+$('filaLimpar').addEventListener('click', e => {
+  const b = e.target;
+  if (filaRodando) { b.textContent = 'Pause a fila antes'; setTimeout(() => b.textContent = 'Limpar fila', 2000); return; }
+  if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = 'Toque de novo para limpar'; setTimeout(() => { delete b.dataset.ok; b.textContent = 'Limpar fila'; }, 4000); return; }
+  delete b.dataset.ok; b.textContent = 'Limpar fila';
+  fila = {jobs: []}; salvarFila(); renderFila();
+});
+['banca','cargo','tipo','referencia'].forEach(id => $(id).addEventListener('input', resumoFila));
+
 /* ---------- Progresso ---------- */
 const FASES = {criando:'está criando as questões', revisando:'está revisando', respondendo:'está analisando os erros apontados', julgando:'está julgando a divergência', corrigindo:'está corrigindo', decidindo:'precisa decidir: veja a janela aberta', fim:''};
 let pEstado = null, pTimer = null, pInicio = 0;
@@ -1017,7 +1176,11 @@ function progFim(ok, msg){
 /* ---------- Execução ---------- */
 let parar = false, rodando = false;
 $('btnStop').addEventListener('click', () => { parar = true; $('btnStop').textContent = 'Parando...'; });
-$('btnRun').addEventListener('click', iniciar);
+$('btnRun').addEventListener('click', () => iniciar());
+async function decideAuto(info){
+  addLog({k:'warn', ai:'Fila', msg: 'Divergência sem juíza: a fila não espera por você. A versão da autora foi mantida e as questões entram no acervo marcadas "Com ressalvas".'});
+  return [];
+}
 
 function addLog(e){
   const li = document.createElement('li');
@@ -1034,9 +1197,10 @@ function chips(status){
   }).join('');
 }
 
-async function iniciar(){
-  if (rodando) return;
-  const modo = $('modo').value;
+async function iniciar(job){
+  if (rodando) return {ok:false, erro:'Já existe uma execução em andamento'};
+  if (job && typeof job !== 'object' || job instanceof Event) job = null;
+  const modo = job ? 'questoes' : $('modo').value;
   const modoInop = $('inop').value, sorteios = [];
   const ativos = ias.filter(a => a.ativo).filter((a, k) => {
     if (k === 0 || a.uso !== 'sorteio') return true;
@@ -1044,12 +1208,14 @@ async function iniciar(){
     sorteios.push(a.nome + (entra ? ' entrou' : ' ficou de fora'));
     return entra;
   });
-  if (ativos.length < 2) { $('estimativa').textContent = 'Nenhuma revisora sobrou depois do sorteio. Deixe pelo menos uma IA como "Sempre".'; return; }
+  if (ativos.length < 2) { const m = 'Nenhuma revisora sobrou depois do sorteio. Deixe pelo menos uma IA como "Sempre".'; $('estimativa').textContent = m; return {ok:false, erro:m, fatal:true}; }
   const vars = modo === 'questoes'
     ? {banca: $('banca').value || 'não informada', cargo: $('cargo').value || 'não informado', tipo: $('tipo').value, quantidade: $('quantidade').value || 5, nivel: $('nivel').value, tema: $('tema').value.trim(), referencia: $('referencia').value.trim() || '(nenhum)'}
     : {pedido: $('pedido').value.trim()};
-  if (modo === 'questoes' && !vars.tema) { $('tema').focus(); return; }
-  if (modo === 'livre' && !vars.pedido) { $('pedido').focus(); return; }
+  if (job) Object.assign(vars, {tema: job.tema, quantidade: job.qtd, nivel: job.nivel});
+  if (!job && modo === 'questoes' && !vars.tema) { $('tema').focus(); return {ok:false}; }
+  if (!job && modo === 'livre' && !vars.pedido) { $('pedido').focus(); return {ok:false}; }
+  let guardadas = 0;
 
   rodando = true; parar = false;
   let lock = null; try { lock = await navigator.wakeLock.request('screen'); } catch(e){}
@@ -1058,14 +1224,15 @@ async function iniciar(){
   $('execTitulo').textContent = 'Em andamento';
   avisar = addLog;
   progInicio(ativos.length);
-  aba('exec');
+  if (job) addLog({k:'info', ai:'Fila', msg: 'Item ' + job.pos + ': ' + job.assunto + (job.tema !== job.assunto ? ' › ' + job.tema : '') + ' · ' + job.nivel});
+  else aba('exec');
   if (sorteios.length) addLog({k:'info', ai:'Sorteio', msg: sorteios.join(' · ')});
   const t0 = Date.now(), qtd = modo === 'questoes' ? Math.max(1, +vars.quantidade || 5) : 5;
   try {
     const out = await Engine.run({
       ais: ativos, modo, vars, prompts: promptsDe(modo),
       settings: {maxRodadas: +$('maxRodadas').value || 2, confirmar: $('confirmar').checked},
-      call: callAPI, manual, decide, log: addLog, progress: progresso, shouldStop: () => parar
+      call: callAPI, manual, decide: job ? decideAuto : decide, log: addLog, progress: progresso, shouldStop: () => parar
     });
     chips(out.status);
     atualizarPlacar(out.status); renderIAs();
@@ -1081,21 +1248,23 @@ async function iniciar(){
     renderResultado(out, modo);
     if (modo === 'questoes') {
       try {
-        const n = guardarNoAcervo(out, Object.assign({assunto: $('assunto').value}, vars), out.status.filter(s => /aprovou/.test(s.estado)).map(s => s.nome));
+        const n = guardadas = guardarNoAcervo(out, Object.assign({assunto: job ? job.assunto : $('assunto').value}, vars), out.status.filter(s => /aprovou/.test(s.estado)).map(s => s.nome));
         const bc = bancaDe(vars), pend = pendentes().filter(q => q.banca === bc).length;
         addLog({k:'info', ai:'Acervo', msg: n + ' questão(ões) guardada(s). ' + bc + ' agora tem ' + pend + ' nova(s) no acervo.'});
         if (avisoMeta().length) document.querySelector('nav [data-t=acervo]').innerHTML = 'Acervo<span class="ponto"></span>';
         avisoMeta().forEach(m => addLog({k:'ok', ai:'Acervo', msg: 'Meta atingida: ' + m.banca + ' tem ' + m.n + ' questões. Abra a aba Acervo para baixar o arquivo .md'}));
       } catch(err){ addLog({k:'bad', ai:'Acervo', msg: err.message}); }
     }
-    setTimeout(() => $('res').scrollIntoView({behavior:'smooth', block:'start'}), 400);
+    if (!job) setTimeout(() => $('res').scrollIntoView({behavior:'smooth', block:'start'}), 400);
     progFim(true, 'Concluído: ' + aprov + ' de ' + out.status.length + ' revisora(s) aprovaram. Resultado logo abaixo');
     store.set('ultimo', {trabalho: out.trabalho, status: out.status, modo, quando: new Date().toLocaleString('pt-BR')});
+    return {ok:true, n: guardadas};
   } catch(e) {
     addLog({k:'bad', ai:'Sistema', msg: e.message});
     if (/503|high demand|overloaded|429|cota/i.test(e.message)) addLog({k:'info', ai:'Dica', msg:'A autora está sobrecarregada ou sem cota agora. Espere alguns minutos e tente de novo, ou, na aba IAs, suba outra IA para o primeiro lugar.'});
     $('execTitulo').textContent = 'Parou: ' + e.message;
     progFim(false, 'Parou: veja o motivo no histórico');
+    return {ok:false, erro: e.message};
   } finally {
     rodando = false; $('btnRun').disabled = false; $('btnStop').hidden = true;
     try { lock && lock.release(); } catch(e){}
@@ -1137,7 +1306,7 @@ function renderResultado(out, modo){
   };
 }
 
-addEventListener('beforeunload', e => { if (rodando) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('beforeunload', e => { if (rodando || filaRodando) { e.preventDefault(); e.returnValue = ''; } });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if (avisoMeta().length) document.querySelector('nav [data-t=acervo]').innerHTML = 'Acervo<span class="ponto"></span>';
 /* Mostra a última execução salva */
