@@ -109,6 +109,8 @@ main section.on{display:block}
     <div><label for="maxRodadas">Rodadas máximas por revisora</label><input id="maxRodadas" type="number" min="1" max="5" value="2"></div>
     <div><label class="chk" style="margin-top:40px"><input type="checkbox" id="confirmar" checked> Após corrigir, a mesma revisora confere de novo</label></div>
   </div>
+  <label class="chk"><input type="checkbox" id="cegas" checked> Revisoras resolvem a questão antes, sem ver o gabarito</label>
+  <p class="mut" style="margin:2px 0 0">Pega mais erros de gabarito, mas acrescenta uma chamada por revisora.</p>
   <div id="boxInop" hidden>
     <label for="inop">IAs inopinadas nesta execução</label>
     <select id="inop">
@@ -204,6 +206,10 @@ nav .ponto{display:inline-block;width:8px;height:8px;border-radius:50%;backgroun
 .banca .bar i{display:block;height:100%;background:var(--acc)}
 .banca ul{margin:6px 0 10px;padding-left:18px;font-size:14px}
 .banca .row{margin-top:8px}
+.abas2{display:flex;gap:8px;margin:16px 0 8px}
+.abas2 button{flex:1;font-weight:600}
+.abas2 [aria-selected=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+.qa details{margin-top:6px}.qa summary{cursor:pointer;color:var(--acc2)}
 .qa{border-top:1px solid var(--line);padding:8px 0;font-size:14px;display:flex;gap:8px;align-items:flex-start}
 .qa span{flex:1}
 .qa button{min-height:32px;padding:2px 10px;font-size:13px}
@@ -258,6 +264,11 @@ Direito Penal | Crimes contra a administração pública"></textarea>
     <div><label for="metaQ">Avisar quando uma banca juntar</label><input id="metaQ" type="number" min="1" value="100"></div>
     <div><label class="chk" style="margin-top:40px"><input type="checkbox" id="verExp"> Mostrar também as já exportadas</label></div>
   </div>
+  <div class="abas2" role="tablist">
+    <button role="tab" data-acv="aba" data-v="1" id="abaOk">Aprovadas</button>
+    <button role="tab" data-acv="aba" data-v="0" id="abaRes">Com ressalvas</button>
+  </div>
+  <p class="mut" id="acvExplica"></p>
   <div id="acvMeta"></div>
   <div class="bancas" id="acvBancas"></div>
   <div id="acvLista"></div>
@@ -376,8 +387,9 @@ var Engine = (function(){
     var P = o.prompts, V = Object.assign({}, o.vars);
     var modo = o.modo, ehQ = modo === 'questoes';
     var S = o.settings || {};
-    var maxR = Math.max(1, S.maxRodadas || 2), maxPassos = S.maxPassos || 80, maxCiclos = 3;
-    var status = revs.map(function(r){ return { id: r.id, nome: r.nome, estado: 'pendente', rodadas: 0, corrigido: false, apontou: 0, confirmados: 0, viu: 0, revisou: false }; });
+    var maxR = Math.max(1, S.maxRodadas || 2), maxPassos = S.maxPassos || 120, maxCiclos = 3;
+    var status = revs.map(function(r){ return { id: r.id, nome: r.nome, estado: 'pendente', rodadas: 0, corrigido: false, apontou: 0, confirmados: 0, revisou: false, v: {}, cega: {}, vencida: {} }; });
+    var itens = [], qver = {}; // questões atuais e a versão de cada uma
     var versoes = [], ver = 0, trabalho = '';
     var passos = 0, i = 0, ciclo = 1;
     var log = function(e){ if (o.log) o.log(e); };
@@ -400,9 +412,13 @@ var Engine = (function(){
       }
     }
     var emTexto = function(l){ return JSON.stringify({ questoes: l }, null, 2); };
-    function nova(v, por, motivo){
-      if (v !== trabalho) ver++;
-      trabalho = v; versoes.push({ texto: v, por: por, motivo: motivo });
+    // Fora do modo questões, o texto inteiro é tratado como um item só, de número 1
+    var texto = function(ns){ return ehQ ? emTexto(itens.filter(function(q){ return ns.indexOf(q.numero) >= 0; })) : itens[0].texto; };
+    var todos = function(){ return itens.map(function(q){ return q.numero; }); };
+    var item = function(n){ return itens.find(function(q){ return q.numero === n; }); };
+    function nova(l, por, motivo){
+      l.forEach(function(q){ var a = item(q.numero); if (!a || JSON.stringify(a) !== JSON.stringify(q)) qver[q.numero] = ++ver; });
+      itens = l; trabalho = texto(todos()); versoes.push({ texto: trabalho, por: por, motivo: motivo });
     }
 
     // As revisoras também recebem o material de referência
@@ -418,7 +434,7 @@ var Engine = (function(){
     if (!ehQ) {
       var g = await ask(author, autorSys, P.gerar, comuns, false);
       if (!String(g.raw || '').trim()) throw fatal('A autora devolveu uma resposta vazia.');
-      nova(String(g.raw).trim(), author.nome, 'versão inicial');
+      nova([{ numero: 1, texto: String(g.raw).trim() }], author.nome, 'versão inicial');
     } else {
       var boas = null, aviso = '', ruins = [];
       for (var t = 1; t <= 2; t++) {
@@ -439,63 +455,109 @@ var Engine = (function(){
       if (ruins.length) log({ k: 'warn', ai: 'Conferência', msg: 'Questões com defeito foram descartadas; seguem ' + boas.length, raw: ruins.join('\n') });
       boas.forEach(function(q, k){ q.numero = k + 1; });
       if (V.quantidade && boas.length < Number(V.quantidade)) log({ k: 'warn', ai: 'Conferência', msg: 'Pedidas ' + V.quantidade + ', válidas ' + boas.length });
-      nova(emTexto(boas), author.nome, 'versão inicial');
+      nova(boas, author.nome, 'versão inicial');
     }
     log({ k: 'info', ai: author.nome, msg: 'Trabalho criado', raw: trabalho });
 
-    /* ----- correção: nunca perde questão ----- */
-    function aplicar(v, lista){
+    /* ----- a que questões um erro se refere ----- */
+    function quais(e, alvos){
+      if (!ehQ) return [1];
+      var l = (String(e.questao == null ? '' : e.questao).match(/\d+/g) || []).map(Number).filter(function(n){ return item(n); });
+      if (alvos.length === 1 && l.indexOf(alvos[0]) < 0) return alvos.slice();
+      return l.length ? l : alvos.slice();
+    }
+    function juntar(lista){
+      var r = []; lista.forEach(function(e){ e.qs.forEach(function(n){ if (r.indexOf(n) < 0) r.push(n); }); });
+      return r.sort(function(x, y){ return x - y; });
+    }
+    var rotulo = function(ns){ return ehQ ? ' (questão ' + ns.join(', ') + ')' : ''; };
+
+    /* ----- correção: a autora recebe só as questões citadas; as outras não são tocadas ----- */
+    function aplicar(v, enviadas, lista){
       if (!ehQ) {
         var s = typeof v === 'object' ? JSON.stringify(v, null, 2) : String(v).trim();
         if (!s) throw new Error('versão vazia');
-        return s;
+        return [{ numero: 1, texto: s }];
       }
-      var atuais = JSON.parse(trabalho).questoes;
+      var devidas = juntar(lista);
       var vindas = lerQuestoes(v).map(function(q){ q = arrumar(q, V.tipo); q.numero = num(q.numero); return q; });
       var nums = vindas.map(function(q){ return q.numero; });
-      var repetido = nums.some(function(n, k){ return nums.indexOf(n) !== k; });
-      var conhecidos = nums.every(function(n){ return atuais.some(function(q){ return q.numero === n; }); });
-      if (vindas.length === atuais.length) {
-        if (repetido || !conhecidos) vindas.forEach(function(q, k){ q.numero = atuais[k].numero; });
-      } else {
-        var citadas = lista.map(function(e){ return num(e.questao); });
-        if (repetido || !conhecidos || citadas.indexOf(null) >= 0 || nums.some(function(n){ return citadas.indexOf(n) < 0; }) || citadas.some(function(n){ return nums.indexOf(n) < 0; }))
-          throw new Error('vieram ' + vindas.length + ' de ' + atuais.length + ' questões');
-        log({ k: 'info', ai: 'Conferência', msg: 'A autora devolveu só a(s) corrigida(s); as outras ' + (atuais.length - vindas.length) + ' foram mantidas' });
+      var ruim = nums.some(function(n, k){ return nums.indexOf(n) !== k || !item(n); });
+      if (vindas.length === enviadas.length && (ruim || nums.some(function(n){ return enviadas.indexOf(n) < 0; }))) {
+        vindas.forEach(function(q, k){ q.numero = enviadas[k]; }); ruim = false;
+        nums = enviadas;
       }
+      var faltou = devidas.filter(function(n){ return nums.indexOf(n) < 0; });
+      if (ruim || faltou.length) throw new Error(faltou.length ? 'faltou a questão ' + faltou.join(', ') : 'numeração trocada');
+      vindas = vindas.filter(function(q){ return devidas.indexOf(q.numero) >= 0; });
       var d = []; vindas.forEach(function(q){ d = d.concat(defeitos(q, V.tipo)); });
       if (d.length) throw new Error(d.join('; '));
-      return emTexto(atuais.map(function(q){
+      return itens.map(function(q){
         var n = vindas.find(function(x){ return x.numero === q.numero; });
         return n ? Object.assign({}, q, n) : q;
-      }));
+      });
     }
     async function corrigir(lista, origem){
       prog('corrigindo', author.nome);
-      var aviso = '', erro;
+      var aviso = '', erro, ns = juntar(lista);
       for (var t = 1; t <= 2; t++) {
         var r;
-        try { r = await ask(author, autorSys, P.corrigir, Object.assign({}, comuns, { trabalho: trabalho, erros: fmtErros(lista), origem: origem }), true, aviso); }
+        try { r = await ask(author, autorSys, P.corrigir, Object.assign({}, comuns, { trabalho: texto(ns), erros: fmtErros(lista), origem: origem }), true, aviso); }
         catch (e) { throw e.fatal ? e : fatal('A autora não conseguiu corrigir: ' + e.message); }
         try {
           if (r.data.versao_corrigida == null) throw new Error('faltou a versão corrigida');
-          return { texto: aplicar(r.data.versao_corrigida, lista), resumo: r.data.resumo || '' };
+          return { itens: aplicar(r.data.versao_corrigida, ns, lista), resumo: r.data.resumo || '' };
         } catch (e) {
           erro = e.message;
           log({ k: 'warn', ai: 'Conferência', msg: 'Correção recusada: ' + erro });
-          aviso = '\n\nIMPORTANTE: sua correção anterior foi recusada (' + erro + '). Devolva o conjunto COMPLETO, com todas as questões e a mesma numeração.';
+          aviso = '\n\nIMPORTANTE: sua correção anterior foi recusada (' + erro + '). Devolva TODAS as questões recebidas nesta mensagem, completas e com a mesma numeração.';
         }
       }
       throw fatal('A autora devolveu a correção com defeito duas vezes: ' + erro);
     }
 
-    async function pedirParecer(r, n){
-      var extra = Object.assign({}, comuns, { trabalho: trabalho, numero: n });
-      var a = await ask(r, P.revSys, P.revisar, extra, true), p = lerParecer(a.data);
+    /* ----- resolução às cegas: a revisora responde sem ver gabarito nem comentário ----- */
+    var marca = function(n){ var q = item(n); return JSON.stringify([q.enunciado, q.alternativas]); };
+    var acertou = function(st, n){ return st.cega[n] && st.cega[n].marca === marca(n) ? st.cega[n].letra === item(n).gabarito : null; };
+    async function resolver(r, st, ns){
+      if (!ehQ || !S.cegas || !P.cegas) return;
+      if (r.tipo === 'manual') { if (!st.revisou) log({ k: 'info', ai: r.nome, msg: 'IA manual: revisa sem a etapa às cegas, para não dobrar o copia e cola' }); return; }
+      ns = ns.filter(function(n){ return acertou(st, n) === null; });
+      if (!ns.length) return;
+      prog('resolvendo', r.nome);
+      var prova = JSON.stringify({ questoes: ns.map(function(n){ var q = item(n); return { numero: n, enunciado: q.enunciado, alternativas: q.alternativas }; }) }, null, 2), a, lidas = [];
+      try { a = await ask(r, P.revSys, P.cegas, { prova: prova }, true); }
+      catch (e) {
+        if (e.fatal || !(e instanceof SyntaxError || /JSON/.test(e.message))) throw e;
+        log({ k: 'warn', ai: r.nome, msg: 'Não respondeu a prova às cegas no formato; segue só com a revisão' }); return;
+      }
+      (Array.isArray(a.data.respostas) ? a.data.respostas : []).forEach(function(x){
+        var n = num(x && x.questao); if (ns.indexOf(n) < 0) return;
+        var l = arrumar({ alternativas: {}, gabarito: x.resposta }, V.tipo).gabarito;
+        if (!(l in item(n).alternativas)) return;
+        st.cega[n] = { marca: marca(n), letra: l, motivo: x.motivo || '', outra: x.outra_defensavel };
+        lidas.push(n);
+      });
+      if (!lidas.length) { log({ k: 'warn', ai: r.nome, msg: 'Não respondeu a prova às cegas no formato; segue só com a revisão', raw: a.raw }); return; }
+      var ac = lidas.filter(function(n){ return acertou(st, n); }).length;
+      log({ k: ac === lidas.length ? 'ok' : 'warn', ai: r.nome, msg: 'Resolveu sem ver o gabarito: chegou à mesma resposta em ' + ac + ' de ' + lidas.length, raw: lidas.map(function(n){ return 'Questão ' + n + ': marcou ' + st.cega[n].letra + ', gabarito ' + item(n).gabarito + (st.cega[n].motivo ? '. ' + st.cega[n].motivo : ''); }).join('\n') });
+      st.provas = (st.provas || 0) + lidas.length; st.acertos = (st.acertos || 0) + ac;
+    }
+
+    async function pedirParecer(r, st, numero, ns){
+      await resolver(r, st, ns);
+      var nota = '';
+      if (ehQ && S.cegas) {
+        var amb = ns.filter(function(n){ var c = st.cega[n]; return acertou(st, n) && c.outra && /^\(?[A-H]\b/i.test(String(c.outra)) && String(c.outra).replace(/\W/g, '')[0].toUpperCase() !== c.letra; });
+        if (amb.length) nota = '\n\nATENÇÃO: ao resolver sem o gabarito, você achou defensável mais de uma alternativa: ' + amb.map(function(n){ return 'questão ' + n + ' (' + st.cega[n].outra + ')'; }).join(', ') + '. Se isso for uma brecha real para anulação, aponte como erro.';
+      }
+      var extra = Object.assign({}, comuns, { trabalho: texto(ns), numero: numero });
+      prog(ciclo > 1 ? 'conferindo' : 'revisando', r.nome);
+      var a = await ask(r, P.revSys, P.revisar, extra, true, nota), p = lerParecer(a.data);
       if (p.duvida) {
         log({ k: 'warn', ai: r.nome, msg: p.reprova ? 'Reprovou sem listar os erros; pedindo que explique' : 'Parecer incompleto; pedindo de novo', raw: a.raw });
         var obs = p.reprova ? p.observacao : '';
-        a = await ask(r, P.revSys, P.revisar, extra, true, '\n\nIMPORTANTE: seu parecer anterior ' + (p.reprova ? 'reprovou o trabalho' + (obs ? ' com a observação "' + obs + '"' : '') + ', mas não listou os erros' : 'veio incompleto') + '. Preencha "aprovado" e, se reprovar, liste cada erro em "erros".');
+        a = await ask(r, P.revSys, P.revisar, extra, true, nota + '\n\nIMPORTANTE: seu parecer anterior ' + (p.reprova ? 'reprovou o trabalho' + (obs ? ' com a observação "' + obs + '"' : '') + ', mas não listou os erros' : 'veio incompleto') + '. Preencha "aprovado" e, se reprovar, liste cada erro em "erros", com o número da questão.');
         var reprovou = p.reprova; p = lerParecer(a.data);
         if (p.duvida) {
           obs = p.observacao || obs;
@@ -503,41 +565,47 @@ var Engine = (function(){
           else throw new Error('parecer sem conclusão clara');
         }
       }
-      return { erros: p.erros, raw: a.raw, observacao: a.data.observacao };
+      var erros = p.erros.map(function(e){ return Object.assign({}, e, { qs: quais(e, ns) }); });
+      // Resposta diferente do gabarito vira erro, mesmo que ela tenha aprovado depois de ver o gabarito
+      if (ehQ && S.cegas) ns.forEach(function(n){
+        if (acertou(st, n) !== false || st.vencida[n] === marca(n) + item(n).gabarito || erros.some(function(e){ return e.qs.indexOf(n) >= 0; })) return;
+        erros.push({ questao: n, qs: [n], criterio: 'Resolução às cegas', problema: 'Resolvi a questão sem ver o gabarito e cheguei à alternativa ' + st.cega[n].letra + ', não à ' + item(n).gabarito + '.' + (st.cega[n].motivo ? ' Meu raciocínio: ' + st.cega[n].motivo : ''), sugestao: 'Confira se o gabarito está errado ou se o enunciado permite as duas leituras.' });
+      });
+      return { erros: erros, raw: a.raw, observacao: a.data.observacao };
     }
 
-    /* ----- uma revisora, do parecer até a conclusão ----- */
-    async function revisar(idx){
+    /* ----- uma revisora, do parecer até a conclusão, questão por questão ----- */
+    async function revisar(idx, pend){
       var r = revs[idx], st = status[idx], rodadas = 0;
-      while (true) {
-        prog(ciclo > 1 ? 'conferindo' : 'revisando', r.nome);
+      var marcar = function(ns, v){ ns.forEach(function(n){ st.v[n] = Object.assign({ ver: qver[n] }, v); }); };
+      while (pend.length) {
         var rev;
-        try { rev = await pedirParecer(r, idx + 1); }
+        try { rev = await pedirParecer(r, st, idx + 1, pend); }
         catch (e) {
           if (e.fatal) throw e;
-          st.estado = st.revisou ? 'não conferiu a versão final' : 'pulada'; st.motivo = e.message;
-          log({ k: 'warn', ai: r.nome, msg: (st.revisou ? 'Não conferiu a versão final: ' : 'Pulada: ') + e.message });
+          marcar(pend, { ok: false, motivo: st.revisou ? 'não conferiu a versão final' : 'pulada' }); st.motivo = e.message;
+          if (!st.revisou) st.pulada = true;
+          log({ k: 'warn', ai: r.nome, msg: (st.revisou ? 'Não conferiu a versão final' + rotulo(pend) + ': ' : 'Pulada: ') + e.message });
           return;
         }
         st.revisou = true; st.rodadas++; rodadas++;
-        var erros = rev.erros;
+        var erros = rev.erros, citadas = juntar(erros);
+        marcar(pend.filter(function(n){ return citadas.indexOf(n) < 0; }), { ok: true });
         if (!erros.length) {
-          st.viu = ver;
-          st.estado = ciclo > 1 ? 'aprovou a versão final' : st.corrigido ? 'aprovou após correção' : 'aprovou';
-          log({ k: 'ok', ai: r.nome, msg: (ciclo > 1 ? 'Aprovou a versão final' : 'Aprovou') + (rev.observacao ? ': ' + rev.observacao : ''), raw: rev.raw });
+          log({ k: 'ok', ai: r.nome, msg: (ciclo > 1 ? 'Aprovou a versão final' : 'Aprovou') + rotulo(pend) + (rev.observacao ? ': ' + rev.observacao : ''), raw: rev.raw });
           return;
         }
         st.apontou += erros.length;
-        log({ k: 'bad', ai: r.nome, msg: 'Apontou ' + erros.length + ' erro(s)', raw: fmtErros(erros) });
+        log({ k: 'bad', ai: r.nome, msg: 'Apontou ' + erros.length + ' erro(s)' + rotulo(citadas), raw: fmtErros(erros) });
 
         // A autora responde a cada erro
         var resp;
         prog('respondendo', author.nome);
         try {
-          resp = await ask(author, autorSys, P.responder, Object.assign({}, comuns, { trabalho: trabalho, revisora: r.nome, erros: fmtErros(erros) }), true);
+          resp = await ask(author, autorSys, P.responder, Object.assign({}, comuns, { trabalho: texto(citadas), revisora: r.nome, erros: fmtErros(erros) }), true);
         } catch (e) { if (e.fatal) throw e; throw fatal('A autora não conseguiu responder: ' + e.message); }
         var rs = Array.isArray(resp.data.respostas) ? resp.data.respostas : [];
-        var aceitos = [], contestados = [];
+        var aceitos = [], contestados = [], mudou = [];
         erros.forEach(function(e, k){
           var x = rs.find(function(y){ return Number(y && y.erro) === k + 1; });
           if (x && x.concorda === false) contestados.push(Object.assign({}, e, { justificativa: x.justificativa || '' }));
@@ -546,87 +614,111 @@ var Engine = (function(){
 
         st.confirmados += aceitos.length;
         if (aceitos.length) {
-          var texto = null, nv = resp.data.versao_corrigida;
-          if (nv != null && nv !== '') { try { texto = aplicar(nv, aceitos); } catch (e) { log({ k: 'warn', ai: 'Conferência', msg: 'Correção recusada: ' + e.message + '. Pedindo de novo' }); } }
-          if (texto == null) texto = (await corrigir(aceitos, 'Você concordou com estes erros apontados por ' + r.nome + '. Corrija-os.')).texto;
-          nova(texto, author.nome, 'aceitou erro(s) de ' + r.nome);
-          st.corrigido = true;
-          log({ k: 'info', ai: author.nome, msg: 'Concordou com ' + aceitos.length + ' erro(s) e corrigiu', raw: trabalho });
+          var novos = null, nv = resp.data.versao_corrigida;
+          if (nv != null && nv !== '') { try { novos = aplicar(nv, citadas, aceitos); } catch (e) { log({ k: 'warn', ai: 'Conferência', msg: 'Correção recusada: ' + e.message + '. Pedindo de novo' }); } }
+          if (!novos) novos = (await corrigir(aceitos, 'Você concordou com estes erros apontados por ' + r.nome + '. Corrija-os.')).itens;
+          nova(novos, author.nome, 'aceitou erro(s) de ' + r.nome);
+          mudou = juntar(aceitos); st.corrigido = true;
+          log({ k: 'info', ai: author.nome, msg: 'Concordou com ' + aceitos.length + ' erro(s) e corrigiu', raw: texto(mudou) });
         }
+        if (contestados.length) mudou = mudou.concat(await julgar(idx, contestados, marcar)).filter(function(n, k, l){ return l.indexOf(n) === k; });
+        if (!mudou.length) return;
 
-        if (contestados.length) { await julgar(idx, contestados); return; }
-
-        // Todos os erros aceitos e corrigidos
-        if (S.confirmar && rodadas < maxR) continue; // a mesma revisora confere
-        st.estado = S.confirmar ? 'limite de rodadas (última correção não conferida)' : 'corrigido (sem reconferência)';
-        log({ k: 'warn', ai: r.nome, msg: S.confirmar ? 'Limite de rodadas atingido; segue para a próxima' : 'Correção aceita; segue para a próxima' });
+        // As questões corrigidas voltam para a mesma revisora
+        if (S.confirmar && rodadas < maxR) { pend = mudou; continue; }
+        marcar(mudou, { ok: false, motivo: S.confirmar ? 'limite de rodadas, última correção não conferida' : 'corrigida sem reconferência' });
+        log({ k: 'warn', ai: r.nome, msg: (S.confirmar ? 'Limite de rodadas atingido' : 'Correção aceita sem reconferência') + rotulo(mudou) + '; segue para a próxima' });
         return;
       }
     }
 
-    async function julgar(idx, contestados){
-      var r = revs[idx], st = status[idx];
+    // Devolve as questões que foram corrigidas por decisão da juíza ou sua
+    async function julgar(idx, contestados, marcar){
+      var r = revs[idx], st = status[idx], procedem = null, quem = '';
       log({ k: 'warn', ai: author.nome, msg: 'Contestou ' + contestados.length + ' erro(s)', raw: fmtErros(contestados) });
-      for (var j = idx + 1; j < revs.length; j++) {
-        if (status[j].estado === 'pulada') continue;
+      for (var j = idx + 1; j < revs.length && !procedem; j++) {
+        if (status[j].pulada) continue;
         var jr;
         try {
           prog('julgando', revs[j].nome);
-          jr = await ask(revs[j], P.revSys, P.julgar, Object.assign({}, comuns, { trabalho: trabalho, revisora: r.nome, contestacoes: fmtErros(contestados) }), true);
+          jr = await ask(revs[j], P.revSys, P.julgar, Object.assign({}, comuns, { trabalho: texto(juntar(contestados)), revisora: r.nome, contestacoes: fmtErros(contestados) }), true);
         } catch (e) {
           if (e.fatal) throw e;
-          if (!status[j].revisou) { status[j].estado = 'pulada'; status[j].motivo = e.message; }
+          if (!status[j].revisou) { status[j].pulada = true; status[j].motivo = e.message; }
           log({ k: 'warn', ai: revs[j].nome, msg: 'Não conseguiu julgar: ' + e.message });
           continue;
         }
         var ds = Array.isArray(jr.data.decisoes) ? jr.data.decisoes : [];
-        var procedem = contestados.filter(function(c, k){
+        procedem = contestados.filter(function(c, k){
           var d = ds.find(function(y){ return Number(y && y.erro) === k + 1; });
           return !d || d.procede !== false;
         });
-        log({ k: procedem.length ? 'bad' : 'ok', ai: revs[j].nome, msg: 'Julgou: ' + procedem.length + ' de ' + contestados.length + ' erro(s) procede(m)', raw: jr.raw });
-        st.confirmados += procedem.length;
-        if (procedem.length) {
-          var c1 = await corrigir(procedem, 'A IA ' + revs[j].nome + ' julgou que estes erros PROCEDEM. A correção é obrigatória: você não pode contestá-los de novo.');
-          nova(c1.texto, author.nome, 'correção obrigatória (juíza: ' + revs[j].nome + ')');
-          log({ k: 'info', ai: author.nome, msg: 'Corrigiu por obrigação' + (c1.resumo ? ': ' + c1.resumo : ''), raw: trabalho });
-        }
-        st.estado = 'divergência julgada por ' + revs[j].nome;
-        return;
+        quem = revs[j].nome;
+        log({ k: procedem.length ? 'bad' : 'ok', ai: quem, msg: 'Julgou: ' + procedem.length + ' de ' + contestados.length + ' erro(s) procede(m)', raw: jr.raw });
       }
-      log({ k: 'warn', ai: 'Você', msg: 'Sem IA para julgar: decisão sua' });
-      prog('decidindo', 'Você');
-      var escolhidos = await o.decide({ contestados: contestados, trabalho: trabalho, revisora: r.nome });
-      st.confirmados += (escolhidos || []).length;
-      if (escolhidos && escolhidos.length) {
-        var c2 = await corrigir(escolhidos, 'O usuário julgou que estes erros PROCEDEM. A correção é obrigatória.');
-        nova(c2.texto, author.nome, 'correção obrigatória (decisão do usuário)');
-        log({ k: 'info', ai: author.nome, msg: 'Corrigiu por decisão sua', raw: trabalho });
+      if (!procedem) {
+        log({ k: 'warn', ai: 'Você', msg: 'Sem IA para julgar: decisão sua' });
+        prog('decidindo', 'Você');
+        procedem = await o.decide({ contestados: contestados, trabalho: trabalho, revisora: r.nome });
+        if (!procedem) { marcar(juntar(contestados), { ok: false, motivo: 'divergência sem juíza' }); return []; }
+        quem = 'você';
       }
-      st.estado = 'divergência decidida por você';
+      var volta = juntar(procedem);
+      var livres = juntar(contestados).filter(function(n){ return volta.indexOf(n) < 0; });
+      livres.forEach(function(n){ st.vencida[n] = ehQ ? marca(n) + item(n).gabarito : ''; });
+      marcar(livres, { ok: true, nota: r.nome + ' apontou erro, a autora contestou e ' + quem + ' julgou improcedente' });
+      st.confirmados += procedem.length;
+      if (procedem.length) {
+        var c1 = await corrigir(procedem, (quem === 'você' ? 'O usuário' : 'A IA ' + quem) + ' julgou que estes erros PROCEDEM. A correção é obrigatória: você não pode contestá-los de novo.');
+        nova(c1.itens, author.nome, 'correção obrigatória (' + quem + ')'); st.corrigido = true;
+        log({ k: 'info', ai: author.nome, msg: 'Corrigiu por obrigação' + (c1.resumo ? ': ' + c1.resumo : ''), raw: texto(volta) });
+      }
+      return volta;
     }
 
     /* ----- cadeia ----- */
-    for (i = 0; i < revs.length; i++) if (status[i].estado !== 'pulada') await revisar(i);
+    for (i = 0; i < revs.length; i++) {
+      if (status[i].pulada) todos().forEach(function(n){ status[i].v[n] = { ok: false, motivo: 'pulada' }; });
+      else await revisar(i, todos());
+    }
 
     if (!status.some(function(x){ return x.revisou; })) {
       var ult = status.map(function(x){ return x.nome + ': ' + x.motivo; }).join('; ');
       var ex = fatal('Nenhuma revisora conseguiu revisar, então nada foi guardado no Acervo. ' + ult);
+      status.forEach(function(x){ x.estado = 'pulada'; });
       ex.parcial = { trabalho: trabalho, status: status };
       throw ex;
     }
 
-    // Quem aprovou uma versão antiga confere a versão final
-    var velha = function(x){ return /aprovou/.test(x.estado) && x.viu !== ver; };
-    for (ciclo = 2; ciclo <= maxCiclos && status.some(velha); ciclo++) {
-      log({ k: 'info', ai: 'Sistema', msg: 'O texto mudou depois de algumas aprovações. Conferindo a versão final com: ' + status.filter(velha).map(function(x){ return x.nome; }).join(', ') });
-      for (i = 0; i < revs.length; i++) if (velha(status[i])) await revisar(i);
+    // Quem aprovou uma versão antiga de uma questão confere a versão final dela
+    var velhas = function(x){ return todos().filter(function(n){ return x.v[n] && x.v[n].ok && x.v[n].ver !== qver[n]; }); };
+    for (ciclo = 2; ciclo <= maxCiclos && status.some(function(x){ return velhas(x).length; }); ciclo++) {
+      log({ k: 'info', ai: 'Sistema', msg: 'O texto mudou depois de algumas aprovações. Vão conferir a versão final: ' + status.filter(function(x){ return velhas(x).length; }).map(function(x){ return x.nome + rotulo(velhas(x)); }).join(', ') });
+      for (i = 0; i < revs.length; i++) { var vv = velhas(status[i]); if (vv.length) await revisar(i, vv); }
     }
-    status.filter(velha).forEach(function(x){ x.estado = 'não conferiu a versão final'; });
+    status.forEach(function(x){ velhas(x).forEach(function(n){ x.v[n] = { ok: false, motivo: 'não conferiu a versão final' }; }); });
+
+    // Resumo por revisora e por questão
+    var N = itens.length;
+    status.forEach(function(x){
+      var ruins = todos().filter(function(n){ return !x.v[n].ok; });
+      x.estado = x.pulada ? 'pulada' : !ruins.length ? (x.corrigido ? 'aprovou após correção' : 'aprovou') : N === 1 ? x.v[ruins[0]].motivo : 'ressalva em ' + ruins.length + ' de ' + N;
+    });
+    var porQuestao = itens.map(function(q){
+      var n = q.numero, falhas = status.filter(function(x){ return !x.v[n].ok; }), notas = status.filter(function(x){ return x.v[n].nota; });
+      var fez = ehQ ? status.filter(function(x){ return acertou(x, n) !== null; }) : [];
+      return {
+        numero: n, aprovada: !falhas.length,
+        situacao: falhas.length ? 'Com ressalvas: ' + falhas.map(function(x){ return x.nome + ': ' + x.v[n].motivo; }).join('; ')
+          : notas.length ? 'Aprovada, com divergência julgada: ' + notas.map(function(x){ return x.v[n].nota; }).join('; ') : 'Aprovada por todas as revisoras',
+        revisoras: status.filter(function(x){ return x.v[n].ok; }).map(function(x){ return x.nome; }),
+        cegas: fez.length ? fez.filter(function(x){ return acertou(x, n); }).length + ' de ' + fez.length : ''
+      };
+    });
 
     prog('fim', '');
     log({ k: 'ok', ai: 'Sistema', msg: 'Cadeia concluída' });
-    return { trabalho: trabalho, status: status, versoes: versoes };
+    return { trabalho: trabalho, status: status, versoes: versoes, questoes: porQuestao };
   }
   return { run: run, extractJSON: extractJSON, fill: fill, fmtErros: fmtErros };
 })();
@@ -837,7 +929,21 @@ Para Certo ou Errado, use "alternativas":{"C":"Certo","E":"Errado"} e gabarito "
 6. Estilo: o formato segue a banca {banca}.
 
 Tema do edital: {tema}`,
-    formato: `{"questoes":[ ...todas as questões, no mesmo formato... ]}`
+    formato: `{"questoes":[ ...todas as questões, no mesmo formato... ]}`,
+    cegas: `Resolva a prova abaixo como um candidato muito bem preparado para a banca {banca}. O gabarito NÃO foi informado, de propósito: chegue à resposta pelo seu próprio raciocínio.
+
+TEMA: {tema}
+
+MATERIAL DE REFERÊNCIA (se houver, vale mais do que a sua memória):
+{referencia}
+
+PROVA:
+{prova}
+
+Em cada questão, analise todas as alternativas antes de responder. Se outra alternativa também puder ser defendida num recurso, informe a letra em "outra_defensavel"; se não, use null.
+
+Responda SOMENTE com JSON:
+{"respostas": [{"questao": 1, "resposta": "B", "outra_defensavel": null, "motivo": "fundamento em uma ou duas frases"}]}`
   },
   livre: {
     autorSys: `Você é um especialista cuidadoso. Execute a tarefa com precisão e completude.`,
@@ -902,7 +1008,7 @@ Corrija todos esses erros sem mexer no que está certo. Responda SOMENTE com JSO
 {"versao_corrigida": {formato_corrigido}, "resumo": "o que mudou"}`
   }
 };
-const PLAB = {autorSys:'Papel da autora', gerar:'Pedido de criação', revSys:'Papel das revisoras', criterios:'Critérios de revisão', formato:'Formato da versão corrigida', revisar:'Revisão', responder:'Autora responde aos erros', julgar:'Julgamento de divergência', corrigir:'Correção obrigatória'};
+const PLAB = {autorSys:'Papel da autora', gerar:'Pedido de criação', revSys:'Papel das revisoras', criterios:'Critérios de revisão', formato:'Formato da versão corrigida', cegas:'Resolução às cegas (a revisora não vê o gabarito)', revisar:'Revisão', responder:'Autora responde aos erros', julgar:'Julgamento de divergência', corrigir:'Correção obrigatória'};
 let over = store.get('prompts', {});
 const promptsDe = modo => Object.assign({}, DEF[modo], DEF.comum, over[modo] || {});
 
@@ -923,8 +1029,10 @@ const form = store.get('form', {});
 CAMPOS.forEach(id => { if (form[id] != null) $(id).value = form[id]; $(id).addEventListener('input', salvarForm); $(id).addEventListener('change', salvarForm); });
 if (form.confirmar != null) $('confirmar').checked = form.confirmar;
 $('confirmar').addEventListener('change', salvarForm);
+if (form.cegas != null) $('cegas').checked = form.cegas;
+$('cegas').addEventListener('change', salvarForm);
 function salvarForm(){
-  const f = {}; CAMPOS.forEach(id => f[id] = $(id).value); f.confirmar = $('confirmar').checked;
+  const f = {}; CAMPOS.forEach(id => f[id] = $(id).value); f.confirmar = $('confirmar').checked; f.cegas = $('cegas').checked;
   store.set('form', f); modoUI();
 }
 function modoUI(){ const q = $('modo').value === 'questoes'; $('f-questoes').hidden = !q; $('f-livre').hidden = q; }
@@ -946,13 +1054,14 @@ function placar(a){
   const t = stats[a.id];
   if (!t || !t.revisoes) return ias.indexOf(a) === primeiraAtiva() ? '' : '<p class="mut" style="margin:8px 0 0">Placar: ainda não revisou nenhuma vez.</p>';
   const pc = n => Math.round(n / t.revisoes * 100) + '%';
-  return `<p class="mut" style="margin:8px 0 0">Placar: revisou ${t.revisoes}x · apontou erro em ${t.comErro} (${pc(t.comErro)}) · erro confirmado em ${t.reais} (${pc(t.reais)})</p>`;
+  return `<p class="mut" style="margin:8px 0 0">Placar: revisou ${t.revisoes}x · apontou erro em ${t.comErro} (${pc(t.comErro)}) · erro confirmado em ${t.reais} (${pc(t.reais)})${t.provas ? ` · sem ver o gabarito, chegou à mesma resposta em ${t.acertos} de ${t.provas} questões` : ''}</p>`;
 }
 function atualizarPlacar(status){
   status.forEach(s => {
     if (!s.id || /pulada|pendente/.test(s.estado)) return;
     const t = stats[s.id] = stats[s.id] || {revisoes: 0, comErro: 0, reais: 0};
     t.revisoes++; if (s.apontou) t.comErro++; if (s.confirmados) t.reais++;
+    if (s.provas) { t.provas = (t.provas || 0) + s.provas; t.acertos = (t.acertos || 0) + (s.acertos || 0); }
   });
   store.set('stats', stats);
 }
@@ -1002,7 +1111,7 @@ $('grupo').value = store.get('grupo', 5);
 $('grupo').addEventListener('input', () => { store.set('grupo', $('grupo').value); infoGrupo(); estimar(); });
 
 /* ---------- Estimativa de tempo ---------- */
-const SEG_PADRAO = 9; // segundos por questão, por IA, antes de haver medições
+const SEG_PADRAO = 12; // segundos por questão, por IA, antes de haver medições
 function estimar(){
   const a = ias.filter(x => x.ativo);
   const sorteio = a.filter(x => usoDe(x) === 'sorteio');
@@ -1010,7 +1119,7 @@ function estimar(){
   if (a.length < 2) { $('estimativa').textContent = 'Cadastre pelo menos 2 IAs na aba IAs.'; return; }
   const G = tamGrupo(), fixas = G ? Math.min(G, a.length - sorteio.length) : a.length - sorteio.length;
   const q = $('modo').value === 'questoes' ? Math.max(1, +$('quantidade').value || 5) : 5;
-  const hist = store.get('tempos', []);
+  const hist = store.get('tempos2', []);
   const taxa = hist.length ? hist.reduce((s, h) => s + h.seg / (h.q * h.ias), 0) / hist.length : SEG_PADRAO;
   const fmt = seg => seg < 60 ? 'menos de 1 min' : seg < 90 ? 'cerca de 1 min' : 'cerca de ' + Math.round(seg / 60) + ' min';
   const min = taxa * q * fixas, max = taxa * q * (fixas + sorteio.length);
@@ -1109,7 +1218,7 @@ infoGrupo();
 /* ---------- Prompts ---------- */
 function renderPrompts(){
   const modo = $('modo').value, p = promptsDe(modo);
-  $('listaPrompts').innerHTML = Object.keys(PLAB).map(k => `<label for="p_${k}">${PLAB[k]}</label><textarea id="p_${k}" data-p="${k}" style="min-height:${k === 'formato' ? 60 : 140}px">${esc(p[k])}</textarea>`).join('');
+  $('listaPrompts').innerHTML = Object.keys(PLAB).filter(k => p[k] != null).map(k => `<label for="p_${k}">${PLAB[k]}</label><textarea id="p_${k}" data-p="${k}" style="min-height:${k === 'formato' ? 60 : 140}px">${esc(p[k])}</textarea>`).join('');
 }
 $('listaPrompts').addEventListener('input', e => {
   const k = e.target.dataset.p; if (!k) return;
@@ -1160,22 +1269,21 @@ function salvarAcervo(){
 }
 const diaLocal = (d = new Date()) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 const norm1 = t => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
-function guardarNoAcervo(out, vars, revisoras){
+function guardarNoAcervo(out, vars){
   const qs = questoesDe(out.trabalho); if (!qs) return 0;
-  const todas = out.status.every(s => /aprovou/.test(s.estado));
-  const ressalva = out.status.filter(s => !/aprovou/.test(s.estado)).map(s => s.nome + ': ' + s.estado).join('; ');
   const ja = new Set(acervo.map(q => norm1(q.enunciado)));
   const hoje = new Date(), dia = hoje.toLocaleDateString('pt-BR');
   let n = 0;
   qs.forEach(q => {
     if (!q || !q.enunciado || ja.has(norm1(q.enunciado))) return;
     n++;
+    const pq = out.questoes.find(x => x.numero === q.numero);
     acervo.push({
       id: 'rc-' + diaLocal(hoje).replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 7),
       banca: bancaDe(vars), cargo: vars.cargo || '', assunto: (vars.assunto || '').trim() || q.topico_edital || 'Sem assunto',
       topico: q.topico_edital || '', nivel: vars.nivel || '', formato: vars.tipo || '',
       enunciado: q.enunciado, alternativas: q.alternativas || {}, gabarito: q.gabarito, comentario: q.comentario || '', fundamento: q.fundamento || '',
-      revisoras: revisoras, situacao: todas ? 'Aprovada por todas as revisoras' : 'Com ressalvas: ' + ressalva,
+      revisoras: pq.revisoras, situacao: pq.situacao, cegas: pq.cegas,
       data: dia, exportada: false
     });
   });
@@ -1183,6 +1291,7 @@ function guardarNoAcervo(out, vars, revisoras){
   return n;
 }
 const bancaDe = v => (v.banca && v.banca !== 'não informada' ? v.banca : 'Sem banca').trim().toUpperCase();
+const ehAprovada = q => /^Aprovada/.test(q.situacao || '');
 const pendentes = () => acervo.filter(q => !q.exportada);
 function porBanca(lista){
   const m = {};
@@ -1191,15 +1300,15 @@ function porBanca(lista){
 }
 function avisoMeta(){
   const meta = Math.max(1, +$('metaQ').value || 100);
-  return Object.entries(porBanca(pendentes())).filter(([b, l]) => l.length >= meta).map(([b, l]) => ({banca: b, n: l.length, meta}));
+  return Object.entries(porBanca(pendentes().filter(ehAprovada))).filter(([b, l]) => l.length >= meta).map(([b, l]) => ({banca: b, n: l.length, meta}));
 }
-function gerarMD(banca, lista){
+function gerarMD(banca, lista, titulo){
   const agora = new Date().toLocaleString('pt-BR');
   const assuntos = {};
   lista.forEach(q => { (assuntos[q.assunto] = assuntos[q.assunto] || []).push(q); });
   const nomes = Object.keys(assuntos).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   let md = `# Banca: ${banca}\n\n`;
-  md += `- **Total de questões:** ${lista.length}\n- **Assuntos:** ${nomes.length}\n- **Gerado em:** ${agora}\n- **Origem:** Revisão em Cadeia\n\n`;
+  md += `- **Total de questões:** ${lista.length}\n- **Assuntos:** ${nomes.length}\n- **Gerado em:** ${agora}\n- **Origem:** Revisão em Cadeia\n- **Conteúdo:** ${titulo}\n\n`;
   md += `## Sumário\n\n` + nomes.map(a => `- ${a} (${assuntos[a].length})`).join('\n') + '\n\n---\n\n';
   let num = 0;
   nomes.forEach(a => {
@@ -1207,7 +1316,7 @@ function gerarMD(banca, lista){
     assuntos[a].forEach(q => {
       num++;
       md += `### Questão ${num}\n\n`;
-      md += `- **ID:** ${q.id}\n- **Banca:** ${q.banca}\n- **Cargo:** ${q.cargo || '-'}\n- **Assunto:** ${q.assunto}\n- **Tópico do edital:** ${q.topico || '-'}\n- **Nível:** ${q.nivel || '-'}\n- **Formato:** ${q.formato || '-'}\n- **Data:** ${q.data}\n- **Revisada por:** ${(q.revisoras || []).join(', ') || '-'}\n- **Situação:** ${q.situacao}\n\n`;
+      md += `- **ID:** ${q.id}\n- **Banca:** ${q.banca}\n- **Cargo:** ${q.cargo || '-'}\n- **Assunto:** ${q.assunto}\n- **Tópico do edital:** ${q.topico || '-'}\n- **Nível:** ${q.nivel || '-'}\n- **Formato:** ${q.formato || '-'}\n- **Data:** ${q.data}\n- **Revisada por:** ${(q.revisoras || []).join(', ') || '-'}\n- **Situação:** ${q.situacao}\n${q.cegas ? `- **Resolução às cegas:** ${q.cegas} revisoras chegaram ao gabarito\n` : ''}\n`;
       md += `**Enunciado**\n\n${q.enunciado}\n\n**Alternativas**\n\n` + Object.entries(q.alternativas).map(([l, t]) => `- ${l}) ${t}`).join('\n') + '\n\n';
       md += `**Gabarito:** ${q.gabarito}\n\n**Comentário**\n\n${q.comentario}\n\n`;
       if (q.fundamento) md += `**Fundamento:** ${q.fundamento}\n\n`;
@@ -1216,36 +1325,43 @@ function gerarMD(banca, lista){
   });
   return md;
 }
-async function baixarMD(banca){
-  const lista = (($('verExp').checked ? acervo : pendentes())).filter(q => q.banca === banca);
+async function baixarMD(banca, aprovadas){
+  const lista = (($('verExp').checked ? acervo : pendentes())).filter(q => q.banca === banca && ehAprovada(q) === aprovadas);
   if (!lista.length) return;
-  const md = gerarMD(banca, lista);
-  const nome = 'questoes-' + banca.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + diaLocal() + '.md';
+  const md = gerarMD(banca, lista, aprovadas ? 'Questões aprovadas' : 'Questões com ressalvas');
+  const nome = 'questoes-' + banca.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + (aprovadas ? '-aprovadas-' : '-com-ressalvas-') + diaLocal() + '.md';
   const arq = new Blob([md], {type: 'text/markdown'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(arq); a.download = nome; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   acvPergunta = {banca, ids: lista.map(q => q.id), nome};
   renderAcervo();
 }
-let acvPergunta = null;
+let acvPergunta = null, acvAprov = true;
 function renderAcervo(){
-  const vis = $('verExp').checked ? acervo : pendentes();
+  const base = $('verExp').checked ? acervo : pendentes(), vis = base.filter(q => ehAprovada(q) === acvAprov);
+  const nOk = base.filter(ehAprovada).length;
+  $('abaOk').textContent = 'Aprovadas (' + nOk + ')'; $('abaRes').textContent = 'Com ressalvas (' + (base.length - nOk) + ')';
+  $('abaOk').setAttribute('aria-selected', acvAprov); $('abaRes').setAttribute('aria-selected', !acvAprov);
+  $('acvExplica').textContent = acvAprov ? 'Todas as revisoras aprovaram a versão final. Só estas contam para a meta.' : 'Alguma revisora não aprovou ou não conferiu a versão final. Abra a questão, veja o motivo e, se estiver certa, aprove você mesmo.';
   const mapa = porBanca(vis), meta = Math.max(1, +$('metaQ').value || 100);
   const metas = avisoMeta();
   $('acvMeta').innerHTML = (acvPergunta ? `<div class="note"><b>Baixei o arquivo ${esc(acvPergunta.nome)}.</b> Depois de subir as questões no banco, marque como exportadas para elas não entrarem no próximo arquivo.<div class="row"><button class="pri" data-acv="exp">Marcar ${acvPergunta.ids.length} como exportadas</button><button data-acv="naoexp">Ainda não</button></div></div>` : '') +
-    metas.map(m => `<div class="meta"><b>Meta atingida: ${esc(m.banca)} tem ${m.n} questões novas.</b><br>Está na hora de baixar o arquivo e subir no banco.<br><button data-acv="md" data-b="${esc(m.banca)}">Baixar arquivo .md de ${esc(m.banca)}</button></div>`).join('');
+    (acvAprov ? metas : []).map(m => `<div class="meta"><b>Meta atingida: ${esc(m.banca)} tem ${m.n} questões novas.</b><br>Está na hora de baixar o arquivo e subir no banco.<br><button data-acv="md" data-b="${esc(m.banca)}">Baixar arquivo .md de ${esc(m.banca)}</button></div>`).join('');
   const bancas = Object.keys(mapa).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   $('acvBancas').innerHTML = bancas.length ? bancas.map(b => {
     const l = mapa[b], ass = {};
     l.forEach(q => ass[q.assunto] = (ass[q.assunto] || 0) + 1);
     const pend = l.filter(q => !q.exportada).length;
-    return `<div class="banca"><h3>${esc(b)}</h3><div class="n">${l.length}</div><span class="mut">questões${$('verExp').checked ? ' (' + pend + ' novas)' : ' novas'} · meta ${meta}</span>
-      <div class="bar"><i style="width:${Math.min(100, pend / meta * 100)}%"></i></div>
+    return `<div class="banca"><h3>${esc(b)}</h3><div class="n">${l.length}</div><span class="mut">questões${$('verExp').checked ? ' (' + pend + ' novas)' : ' novas'}${acvAprov ? ' · meta ' + meta : ''}</span>
+      ${acvAprov ? `<div class="bar"><i style="width:${Math.min(100, pend / meta * 100)}%"></i></div>` : ''}
       <ul>${Object.entries(ass).sort((x, y) => y[1] - x[1]).map(([a, n]) => `<li>${esc(a)}: ${n}</li>`).join('')}</ul>
       <div class="row"><button class="pri" data-acv="md" data-b="${esc(b)}">Baixar .md</button><button data-acv="ver" data-b="${esc(b)}">Ver questões</button></div></div>`;
-  }).join('') : '<p class="mut">O acervo está vazio. Rode uma cadeia de questões e elas aparecem aqui.</p>';
+  }).join('') : '<p class="mut">Nenhuma questão nesta aba.</p>';
   if (acvVer && mapa[acvVer]) {
-    $('acvLista').innerHTML = `<h2 style="margin-top:20px">${esc(acvVer)}</h2>` + mapa[acvVer].map(q => `<div class="qa"><span><b>${esc(q.assunto)}</b> · ${esc(q.data)}${q.exportada ? ' · exportada' : ''}<br>${esc(String(q.enunciado).slice(0, 160))}${String(q.enunciado).length > 160 ? '…' : ''}</span><button data-acv="del" data-id="${esc(q.id)}">Remover</button></div>`).join('') +
+    $('acvLista').innerHTML = `<h2 style="margin-top:20px">${esc(acvVer)}</h2>` + mapa[acvVer].map(q => `<div class="qa"><span><b>${esc(q.assunto)}</b> · ${esc(q.data)}${q.exportada ? ' · exportada' : ''}<br>${esc(String(q.enunciado).slice(0, 160))}${String(q.enunciado).length > 160 ? '…' : ''}
+      ${/^Aprovada por todas/.test(q.situacao) ? '' : `<br><b style="color:var(--${acvAprov ? 'ok' : 'warn'})">${esc(q.situacao)}</b>`}
+      <details><summary>Ver questão completa</summary><div style="margin-top:6px">${esc(q.enunciado)}<br>${Object.entries(q.alternativas).map(([l, t]) => `${l === q.gabarito ? '<b>' : ''}(${esc(l)}) ${esc(t)}${l === q.gabarito ? '</b>' : ''}`).join('<br>')}<br><b>Gabarito: ${esc(q.gabarito)}.</b> ${esc(q.comentario)}${q.fundamento ? '<br><span class="mut">Fundamento: ' + esc(q.fundamento) + '</span>' : ''}${q.cegas ? '<br><span class="mut">Chegaram ao gabarito sem vê-lo: ' + esc(q.cegas) + '</span>' : ''}</div></details></span>
+      <div style="display:grid;gap:6px;flex:none">${acvAprov ? '' : `<button data-acv="aprovar" data-id="${esc(q.id)}">Aprovar</button>`}<button data-acv="del" data-id="${esc(q.id)}">Remover</button></div></div>`).join('') +
       (acervo.some(q => q.exportada) ? '<div class="row"><button data-acv="limpar">Apagar do aparelho as já exportadas</button></div>' : '');
   } else $('acvLista').innerHTML = '';
 }
@@ -1253,7 +1369,9 @@ let acvVer = null;
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-acv]'); if (!b) return;
   const a = b.dataset.acv;
-  if (a === 'md') baixarMD(b.dataset.b);
+  if (a === 'md') baixarMD(b.dataset.b, acvAprov);
+  else if (a === 'aba') { acvAprov = b.dataset.v === '1'; renderAcervo(); }
+  else if (a === 'aprovar') { const q = acervo.find(x => x.id === b.dataset.id); if (q) { q.situacao = 'Aprovada por você. Antes: ' + q.situacao; salvarAcervo(); renderAcervo(); } }
   else if (a === 'ver') { acvVer = acvVer === b.dataset.b ? null : b.dataset.b; renderAcervo(); }
   else if (a === 'del') { acervo = acervo.filter(q => q.id !== b.dataset.id); salvarAcervo(); renderAcervo(); }
   else if (a === 'exp') { const s = new Set(acvPergunta.ids); acervo.forEach(q => { if (s.has(q.id)) q.exportada = true; }); salvarAcervo(); acvPergunta = null; renderAcervo(); }
@@ -1290,7 +1408,7 @@ function lerAssuntos(txt){
   return itens;
 }
 function niveisEscolhidos(){ return [['nvF','Fácil'],['nvM','Médio'],['nvD','Difícil']].filter(([id]) => $(id).checked).map(x => x[1]); }
-function taxaSeg(){ const h = store.get('tempos', []); return h.length ? h.reduce((s, x) => s + x.seg / (x.q * x.ias), 0) / h.length : SEG_PADRAO; }
+function taxaSeg(){ const h = store.get('tempos2', []); return h.length ? h.reduce((s, x) => s + x.seg / (x.q * x.ias), 0) / h.length : SEG_PADRAO; }
 function fmtTempo(seg){ seg = Math.round(seg); if (seg < 60) return seg + 's'; const m = Math.round(seg / 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0'); }
 function resumoFila(){
   $('filaBase').innerHTML = `<b>Vai usar:</b> banca ${esc($('banca').value || 'não informada')} · cargo ${esc($('cargo').value || 'não informado')} · ${esc($('tipo').value)}${$('referencia').value.trim() ? ' · com material de referência' : ''}. <span class="mut">Para mudar, vá na aba Tarefa.</span>`;
@@ -1384,7 +1502,7 @@ $('filaLimpar').addEventListener('click', e => {
 ['banca','cargo','tipo','referencia'].forEach(id => $(id).addEventListener('input', resumoFila));
 
 /* ---------- Progresso ---------- */
-const FASES = {criando:'está criando as questões', revisando:'está revisando', conferindo:'está conferindo a versão final', respondendo:'está analisando os erros apontados', julgando:'está julgando a divergência', corrigindo:'está corrigindo', decidindo:'precisa decidir: veja a janela aberta', fim:''};
+const FASES = {criando:'está criando as questões', revisando:'está revisando', resolvendo:'está resolvendo sem ver o gabarito', conferindo:'está conferindo a versão final', respondendo:'está analisando os erros apontados', julgando:'está julgando a divergência', corrigindo:'está corrigindo', decidindo:'precisa decidir: veja a janela aberta', fim:''};
 let pEstado = null, pTimer = null, pInicio = 0;
 function tempo(){ const s = Math.floor((Date.now() - pInicio) / 1000); return Math.floor(s / 60) + 'min ' + String(s % 60).padStart(2, '0') + 's'; }
 function progresso(e){
@@ -1426,8 +1544,8 @@ let parar = false, rodando = false;
 $('btnStop').addEventListener('click', () => { parar = true; $('btnStop').textContent = 'Parando...'; });
 $('btnRun').addEventListener('click', () => iniciar());
 async function decideAuto(info){
-  addLog({k:'warn', ai:'Fila', msg: 'Divergência sem juíza: a fila não espera por você. A versão da autora foi mantida e as questões entram no acervo marcadas "Com ressalvas".'});
-  return [];
+  addLog({k:'warn', ai:'Fila', msg: 'Divergência sem juíza: a fila não espera por você. A versão da autora foi mantida e a questão vai para a aba Com ressalvas.'});
+  return null;
 }
 
 function addLog(e){
@@ -1440,7 +1558,7 @@ function addLog(e){
 }
 function chips(status){
   $('chips').innerHTML = status.map(s => {
-    const c = /aprovou/.test(s.estado) ? 'ok' : /pulada|limite|sem|não conferiu/.test(s.estado) ? 'warn' : /divergência/.test(s.estado) ? 'bad' : '';
+    const c = /aprovou/.test(s.estado) ? 'ok' : /pulada|limite|sem|não conferiu|ressalva/.test(s.estado) ? 'warn' : /divergência/.test(s.estado) ? 'bad' : '';
     return `<span class="chip ${c}">${esc(s.nome)}: ${esc(s.estado)}</span>`;
   }).join('');
 }
@@ -1477,33 +1595,33 @@ async function iniciar(job){
   try {
     const out = await Engine.run({
       ais: ativos, modo, vars, prompts: promptsDe(modo),
-      settings: {maxRodadas: +$('maxRodadas').value || 2, confirmar: $('confirmar').checked},
+      settings: {maxRodadas: +$('maxRodadas').value || 2, confirmar: $('confirmar').checked, cegas: $('cegas').checked},
       call: callAPI, manual, decide: job ? decideAuto : decide, log: addLog, progress: progresso, shouldStop: () => parar
     });
     chips(out.status);
     atualizarPlacar(out.status); renderIAs();
     const limpa = out.status.every(s => s.estado === 'aprovou');
     if (limpa && !ativos.some(a => a.tipo === 'manual')) {
-      const hist = store.get('tempos', []);
+      const hist = store.get('tempos2', []);
       hist.push({q: qtd, ias: ativos.length, seg: (Date.now() - t0) / 1000});
-      store.set('tempos', hist.slice(-10));
+      store.set('tempos2', hist.slice(-10));
     }
     estimar();
-    const aprov = out.status.filter(s => /aprovou/.test(s.estado)).length;
-    $('execTitulo').textContent = `Concluído: ${aprov} de ${out.status.length} revisora(s) aprovaram`;
+    const placarFim = modo === 'questoes' ? out.questoes.filter(q => q.aprovada).length + ' de ' + out.questoes.length + ' questão(ões) aprovada(s)' : out.status.filter(s => /aprovou/.test(s.estado)).length + ' de ' + out.status.length + ' revisora(s) aprovaram';
+    $('execTitulo').textContent = 'Concluído: ' + placarFim;
     renderResultado(out, modo);
     if (modo === 'questoes') {
       try {
-        const n = guardadas = guardarNoAcervo(out, Object.assign({assunto: job ? job.assunto : $('assunto').value}, vars), out.status.filter(s => /aprovou/.test(s.estado)).map(s => s.nome));
-        const bc = bancaDe(vars), pend = pendentes().filter(q => q.banca === bc).length;
-        addLog({k:'info', ai:'Acervo', msg: n + ' questão(ões) guardada(s). ' + bc + ' agora tem ' + pend + ' nova(s) no acervo.'});
+        const n = guardadas = guardarNoAcervo(out, Object.assign({assunto: job ? job.assunto : $('assunto').value}, vars));
+        const bc = bancaDe(vars), pend = pendentes().filter(q => q.banca === bc);
+        addLog({k:'info', ai:'Acervo', msg: n + ' questão(ões) guardada(s). ' + bc + ' agora tem ' + pend.filter(ehAprovada).length + ' aprovada(s) e ' + pend.filter(q => !ehAprovada(q)).length + ' com ressalvas.'});
         if (avisoMeta().length) document.querySelector('nav [data-t=acervo]').innerHTML = 'Acervo<span class="ponto"></span>';
         avisoMeta().forEach(m => addLog({k:'ok', ai:'Acervo', msg: 'Meta atingida: ' + m.banca + ' tem ' + m.n + ' questões. Abra a aba Acervo para baixar o arquivo .md'}));
       } catch(err){ addLog({k:'bad', ai:'Acervo', msg: err.message}); naoGuardou = err.message; }
     }
     if (!job) setTimeout(() => $('res').scrollIntoView({behavior:'smooth', block:'start'}), 400);
-    progFim(true, 'Concluído: ' + aprov + ' de ' + out.status.length + ' revisora(s) aprovaram. Resultado logo abaixo');
-    store.set('ultimo', {trabalho: out.trabalho, status: out.status, modo, quando: new Date().toLocaleString('pt-BR')});
+    progFim(true, 'Concluído: ' + placarFim + '. Resultado logo abaixo');
+    store.set('ultimo', {trabalho: out.trabalho, status: out.status, questoes: out.questoes, modo, quando: new Date().toLocaleString('pt-BR')});
     if (naoGuardou) return {ok:false, erro: naoGuardou, fatal: true};
     return {ok:true, n: guardadas};
   } catch(e) {
@@ -1528,6 +1646,7 @@ function comoTexto(qs){
     return `QUESTÃO ${q.numero || k + 1}\n${q.enunciado}\n${alts}\nGabarito: ${q.gabarito}\nComentário: ${q.comentario}${q.fundamento ? '\nFundamento: ' + q.fundamento : ''}${q.topico_edital ? '\nTópico do edital: ' + q.topico_edital : ''}`;
   }).join('\n\n');
 }
+const selo = x => x ? `<p style="margin:0 0 8px;font-size:14px;color:var(--${x.aprovada ? 'ok' : 'warn'})"><b>${esc(x.situacao)}</b>${x.cegas ? `<br><span class="mut">Chegaram ao gabarito sem vê-lo: ${esc(x.cegas)}</span>` : ''}</p>` : '';
 function renderResultado(out, modo){
   const qs = modo === 'questoes' ? questoesDe(out.trabalho) : null;
   const texto = qs ? comoTexto(qs) : out.trabalho;
@@ -1535,6 +1654,7 @@ function renderResultado(out, modo){
     <button class="pri" data-copy="t">Copiar texto</button>${qs ? '<button data-copy="j">Copiar JSON</button><button data-dl="1">Baixar JSON</button>' : ''}</div>`;
   if (qs) {
     html += qs.map((q, k) => `<div class="q"><h3>Questão ${esc(q.numero || k + 1)}${q.topico_edital ? ' · ' + esc(q.topico_edital) : ''}</h3>
+      ${selo((out.questoes || []).find(x => x.numero === (q.numero || k + 1)))}
       <div>${esc(q.enunciado)}</div>
       <ol>${Object.entries(q.alternativas || {}).map(([l, t]) => `<li class="${String(l).toUpperCase() === String(q.gabarito).toUpperCase() ? 'g' : ''}">(${esc(l)}) ${esc(t)}</li>`).join('')}</ol>
       <div class="cm"><b>Gabarito ${esc(q.gabarito)}.</b> ${esc(q.comentario)}${q.fundamento ? `<br><span class="mut">Fundamento: ${esc(q.fundamento)}</span>` : ''}</div></div>`).join('');
