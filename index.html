@@ -174,6 +174,7 @@ main section.on{display:block}
 .prog.ok .fill{background-color:var(--ok);animation:none;background-image:none}.prog.ok .pct{color:var(--ok)}
 .prog.bad .fill{background-color:var(--bad);animation:none;background-image:none}.prog.bad .pct{color:var(--bad)}
 .prog .gira{width:18px;height:18px;border:3px solid var(--line);border-top-color:var(--acc2);border-radius:50%;animation:gira .8s linear infinite;flex:none;align-self:center}
+.prog.espera .fill{background-color:var(--warn);animation:none;background-image:none}.prog.espera .pct{color:var(--warn)}.prog.espera .gira{display:none}
 .prog.ok .gira,.prog.bad .gira{display:none}
 @keyframes gira{to{transform:rotate(360deg)}}@keyframes brilho{from{background-position:200% 0}to{background-position:-200% 0}}
 nav .ponto{display:inline-block;width:8px;height:8px;border-radius:50%;background:#7cf0a8;margin-left:6px;vertical-align:middle;animation:pisca 1s ease-in-out infinite}
@@ -184,6 +185,7 @@ nav .ponto{display:inline-block;width:8px;height:8px;border-radius:50%;backgroun
     <div class="l1"><span class="pct" id="pPct">0%</span><span class="gira"></span><span class="fase" id="pFase">Preparando</span></div>
     <div class="bar"><div class="fill" id="pFill"></div></div>
     <div class="mut" id="pInfo"></div>
+    <button id="btnDeNovo" style="margin-top:8px">Travou? Refazer esta etapa</button>
   </div>
   <div class="row" style="margin-top:0;justify-content:space-between">
     <h2 id="execTitulo">Nenhuma execução ainda</h2>
@@ -251,6 +253,7 @@ Direito Penal | Crimes contra a administração pública"></textarea>
   <div class="row">
     <button class="pri" id="filaGo">Montar e iniciar a fila</button>
     <button id="filaPausar" hidden>Pausar depois do item atual</button>
+    <button id="filaFalhos" hidden></button>
     <button id="filaLimpar">Limpar fila</button>
   </div>
   <div id="filaStatus" style="margin-top:16px"></div>
@@ -818,11 +821,20 @@ const PRESETS = [
 ];
 const TIPOS = {openai:'Compatível com OpenAI', gemini:'Google Gemini', anthropic:'Anthropic (Claude)', manual:'Manual (copiar e colar)'};
 
+const LIMITE_RESPOSTA = 5 * 60000; // resposta que não chega em 5 minutos é pedida de novo
+let chamada = null, acordar = null, semInternet = false, ficouOffline = false;
 async function http(url, opts){
-  let res;
-  try { res = await fetch(url, opts); }
-  catch(e){ throw new Error('Sem conexão ou bloqueado pelo navegador (CORS). Tente esse modelo pelo OpenRouter.'); }
-  const txt = await res.text();
+  let res, txt;
+  const ac = new AbortController(), relogio = setTimeout(() => ac.abort('demora'), LIMITE_RESPOSTA);
+  chamada = ac;
+  try { res = await fetch(url, Object.assign({}, opts, {signal: ac.signal})); txt = await res.text(); }
+  catch(e){
+    if (ac.signal.aborted && ac.signal.reason === 'parar') { const x = new Error('Execução interrompida.'); x.fatal = true; throw x; }
+    const x = new Error(ac.signal.aborted ? 'A IA não respondeu a tempo' : 'Sem conexão ou bloqueado pelo navegador (CORS). Tente esse modelo pelo OpenRouter.');
+    if (ac.signal.aborted) x[ac.signal.reason === 'refazer' ? 'refazer' : 'demora'] = true; else x.rede = true;
+    throw x;
+  }
+  finally { clearTimeout(relogio); if (chamada === ac) chamada = null; }
   let data = null; try { data = JSON.parse(txt); } catch(e){}
   if (!res.ok) {
     const m = (data && (data.error && (data.error.message || data.error) || data.message)) || txt.slice(0, 200);
@@ -863,17 +875,44 @@ function melhorModelo(ai, ids){
 }
 const modeloInvalido = e => e.status === 404 || /model.*(not|n[aã]o).*(found|exist|encontrad)|not a valid model|does not exist|unknown model|invalid model|no endpoints found|decommissioned|deprecated/i.test(e.message);
 let avisar = null; // registra no histórico as novas tentativas
-const espera = ms => new Promise(r => setTimeout(r, ms));
+// Espera que o botão "Tentar agora" ou "Parar" pode encurtar
+const espera = ms => new Promise(r => { const t = setTimeout(fim, ms); function fim(){ clearTimeout(t); acordar = null; r(); } acordar = fim; });
+async function temInternet(){
+  if (navigator.onLine === false) return false;
+  if (!/^http/.test(location.protocol)) return true;
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), 8000);
+  try { await fetch('sw.js?ping=' + Date.now(), {method: 'HEAD', cache: 'no-store', signal: ac.signal}); return true; }
+  catch(e){ return false; } finally { clearTimeout(t); }
+}
+async function esperarInternet(){
+  const desde = Date.now(); semInternet = ficouOffline = true; mostrarEspera();
+  if (avisar) avisar({k:'warn', ai:'Internet', msg:'A conexão caiu. O trabalho está pausado e continua deste mesmo ponto quando ela voltar'});
+  try {
+    do { await espera(5000); if (parar) { const x = new Error('Execução interrompida.'); x.fatal = true; throw x; } } while (!await temInternet());
+  } finally { semInternet = false; mostrarEspera(); }
+  if (avisar) avisar({k:'ok', ai:'Internet', msg:'A conexão voltou depois de ' + fmtTempo((Date.now() - desde) / 1000) + '. Continuando do mesmo ponto'});
+}
+addEventListener('online', () => { if (semInternet && acordar) acordar(); });
 const sobrecarga = e => e.status === 429 || e.status >= 500 || /high demand|overloaded|unavailable|capacity|try again later/i.test(e.message);
 const reserva = {}; // modelo substituto usado nesta sessão, por IA
 async function tentar(ai, sys, user){
   const pausas = [5000, 12000, 25000];
+  let falhasRede = 0, demoras = 0;
   for (let t = 0; ; t++) {
     try { return await callOnce(ai, sys, user); }
     catch(e){
+      if (rodando && !e.fatal) {
+        if (e.refazer) { if (avisar) avisar({k:'info', ai: ai.nome, msg: 'Refazendo esta etapa a seu pedido'}); t--; continue; }
+        if (e.rede) {
+          if (!await temInternet()) { await esperarInternet(); t--; continue; }
+          if (++falhasRede <= 2) { await espera(3000); if (!parar) { t--; continue; } }
+        }
+        if (e.demora && ++demoras <= 1) { if (avisar) avisar({k:'warn', ai: ai.nome, msg: 'Sem resposta há 5 minutos. Pedindo de novo'}); t--; continue; }
+      }
       if (!sobrecarga(e) || t >= pausas.length || /per day|daily|di[aá]ri|RPD|quota exceeded|insufficient|credits/i.test(e.message)) throw e;
       if (avisar) avisar({k:'warn', ai: ai.nome, msg: 'Servidor ocupado (' + (e.status || 'erro') + '). Tentando de novo em ' + pausas[t] / 1000 + 's'});
       await espera(pausas[t]);
+      if (parar) { const x = new Error('Execução interrompida.'); x.fatal = true; throw x; }
     }
   }
 }
@@ -1568,7 +1607,9 @@ $('verExp').addEventListener('change', renderAcervo);
 
 /* ---------- Fila ---------- */
 let fila = store.get('fila', {jobs: []});
+const parouNoMeio = fila.jobs.some(j => j.status === 'rodando');
 fila.jobs.forEach(j => { if (j.status === 'rodando') j.status = 'pendente'; });
+if (parouNoMeio) fila.motivo = 'O app foi fechado ou recarregado com a fila rodando. Toque em Retomar para continuar';
 let filaRodando = false, filaPausar = false, filaEspera = null, filaLock = null;
 const salvarFila = () => store.set('fila', fila);
 ['filaTxt','filaQtd','filaPausa'].forEach(id => { const v = store.get(id, null); if (v != null) $(id).value = v; $(id).addEventListener('input', () => { store.set(id, $(id).value); resumoFila(); }); });
@@ -1607,6 +1648,7 @@ function renderFila(){
   $('filaPausar').hidden = !filaRodando;
   $('filaGo').textContent = filaRodando ? 'Fila em andamento' : pend.length && J.length ? 'Retomar a fila (' + pend.length + ' restantes)' : 'Montar e iniciar a fila';
   $('filaGo').disabled = filaRodando;
+  $('filaFalhos').hidden = !erro.length; $('filaFalhos').textContent = 'Tentar de novo os que falharam (' + erro.length + ')';
   $('filaStatus').innerHTML = J.length ? `<div class="fbig"><b>${ok.length} de ${J.length}</b><span>itens concluídos · ${qs} questões no Acervo${erro.length ? ' · ' + erro.length + ' com erro' : ''}</span></div>
     <div class="prog" style="position:static;border:0;padding:6px 0"><div class="bar"><div class="fill" style="width:${J.length ? ok.length / J.length * 100 : 0}%;${filaRodando ? '' : 'animation:none;background-image:none'}"></div></div>
     <div class="mut">${filaEspera ? esc(filaEspera) : filaRodando ? 'Rodando: acompanhe os detalhes na aba Execução' : pend.length ? (fila.motivo ? esc(fila.motivo) : 'Fila pausada') : 'Fila concluída'}${pend.length ? ' · restam cerca de ' + fmtTempo(pend.length * (taxaSeg() * (pend[0].qtd || 5) * Math.max(2, ias.filter(a => a.ativo).length) + (+$('filaPausa').value || 0))) : ''}</div></div>` : '';
@@ -1672,6 +1714,10 @@ $('filaGo').addEventListener('click', () => {
   }
   rodarFila();
 });
+$('filaFalhos').addEventListener('click', () => {
+  fila.jobs.forEach(j => { if (j.status === 'erro') { j.status = 'pendente'; j.tentativas = 0; j.erro = ''; } });
+  salvarFila(); renderFila(); rodarFila();
+});
 $('filaPausar').addEventListener('click', () => { filaPausar = true; $('filaPausar').textContent = 'Pausa pedida: termina o item atual'; });
 $('filaLimpar').addEventListener('click', e => {
   const b = e.target;
@@ -1703,6 +1749,7 @@ function infoProg(){
   $('pInfo').textContent = (pEstado.fase === 'fim' ? 'Tempo total: ' : 'Etapa ' + etapa + ' de ' + pEstado.total + ' · ') + tempo();
 }
 function progInicio(n){
+  $('btnDeNovo').hidden = false; mostrarEspera(); ficouOffline = false;
   pInicio = Date.now(); pEstado = null;
   $('prog').hidden = false; $('prog').className = 'prog';
   $('pPct').textContent = '0%'; $('pFill').style.width = '0%'; $('pFase').textContent = 'Preparando'; $('pInfo').textContent = '';
@@ -1710,6 +1757,7 @@ function progInicio(n){
   document.querySelector('nav [data-t=exec]').innerHTML = 'Execução<span class="ponto"></span>';
 }
 function progFim(ok, msg){
+  $('btnDeNovo').hidden = ok; $('btnDeNovo').textContent = refazerJob ? 'Continuar a fila' : 'Tentar de novo';
   clearInterval(pTimer);
   $('prog').className = 'prog ' + (ok ? 'ok' : 'bad');
   if (ok) { $('pPct').textContent = '100%'; $('pFill').style.width = '100%'; }
@@ -1722,7 +1770,19 @@ function progFim(ok, msg){
 
 /* ---------- Execução ---------- */
 let parar = false, rodando = false;
-$('btnStop').addEventListener('click', () => { parar = true; $('btnStop').textContent = 'Parando...'; });
+$('btnStop').addEventListener('click', () => { parar = true; $('btnStop').textContent = 'Parando...'; if (chamada) chamada.abort('parar'); if (acordar) acordar(); });
+// Um botão só, que muda conforme a situação
+let refazerJob = null;
+$('btnDeNovo').addEventListener('click', () => {
+  if (rodando) { if (chamada) chamada.abort('refazer'); else if (acordar) acordar(); return; }
+  if (filaRodando) return;
+  if (refazerJob) { rodarFila(); aba('exec'); } else iniciar();
+});
+function mostrarEspera(){
+  $('prog').classList.toggle('espera', semInternet);
+  $('btnDeNovo').textContent = semInternet ? 'Tentar agora' : 'Travou? Refazer esta etapa';
+  if (semInternet) $('pFase').textContent = 'Sem internet. Continua sozinho quando ela voltar'; else if (pEstado) progresso(pEstado);
+}
 $('btnRun').addEventListener('click', () => iniciar());
 async function decideAuto(info){
   addLog({k:'warn', ai:'Fila', msg: 'Divergência sem juíza: a fila não espera por você. A versão da autora foi mantida e a questão vai para a aba Com ressalvas.'});
@@ -1773,6 +1833,7 @@ async function iniciar(job){
   $('log').innerHTML = ''; $('res').innerHTML = ''; $('chips').innerHTML = '';
   $('execTitulo').textContent = 'Em andamento';
   avisar = addLog;
+  refazerJob = job || null;
   progInicio(ativos.length);
   if (job) addLog({k:'info', ai:'Fila', msg: 'Item ' + job.pos + ': ' + job.assunto + (job.tema !== job.assunto ? ' › ' + job.tema : '') + ' · ' + job.nivel});
   else aba('exec');
@@ -1790,7 +1851,7 @@ async function iniciar(job){
     chips(out.status);
     atualizarPlacar(out.status); renderIAs();
     const limpa = out.status.every(s => s.estado === 'aprovou');
-    if (limpa && !ativos.some(a => a.tipo === 'manual')) {
+    if (limpa && !ficouOffline && !ativos.some(a => a.tipo === 'manual')) {
       const hist = store.get('tempos2', []);
       hist.push({q: qtd, ias: ativos.length, seg: (Date.now() - t0) / 1000});
       store.set('tempos2', hist.slice(-10));
@@ -1866,6 +1927,7 @@ function renderResultado(out, modo){
 addEventListener('beforeunload', e => { if (rodando || filaRodando) { e.preventDefault(); e.returnValue = ''; } });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if (avisoMeta().length) document.querySelector('nav [data-t=acervo]').innerHTML = 'Acervo<span class="ponto"></span>';
+if (parouNoMeio) setTimeout(() => aba('fila'), 0);
 /* Mostra a última execução salva */
 const ult = store.get('ultimo', null);
 if (ult) { $('execTitulo').textContent = 'Última execução: ' + ult.quando; chips(ult.status); renderResultado(ult, ult.modo); }
