@@ -277,8 +277,9 @@ Direito Penal | Crimes contra a administração pública"></textarea>
 <section id="prompts">
   <h2>Prompts</h2>
   <p class="mut">Ajuste as instruções de cada etapa. Palavras entre chaves, como {tema}, são preenchidas automaticamente. Os prompts valem para o tipo de tarefa escolhido.</p>
+  <div class="note" id="promptsInfo"></div>
   <div id="listaPrompts"></div>
-  <div class="row"><button id="btnResetP">Restaurar prompts originais</button></div>
+  <div class="row"><button id="btnResetP">Usar os prompts padrão do app</button><button id="btnVoltaP" hidden>Voltar aos meus prompts</button></div>
 </section>
 </main>
 
@@ -368,6 +369,27 @@ var Engine = (function(){
     if (!Array.isArray(l) || !l.length) throw new Error('A resposta não trouxe questões');
     return l.filter(function(q){ return q && typeof q === 'object'; });
   }
+  function sortear(n, tipo){
+    var L = letrasDe(tipo) || ['A', 'B', 'C', 'D', 'E'], r = [];
+    while (r.length < n) {
+      var m = L.slice();
+      for (var k = m.length - 1; k > 0; k--) { var z = Math.floor(Math.random() * (k + 1)), t = m[k]; m[k] = m[z]; m[z] = t; }
+      r = r.concat(m);
+    }
+    return r.slice(0, n).map(function(l, k){ return (k + 1) + '-' + l; }).join(', ');
+  }
+  /* ----- pistas que entregam a resposta sem conhecer a matéria ----- */
+  var ABSOLUTA = /(^|[^\p{L}])(sempre|nunca|jamais|exclusivamente|exclusiv[oa]s?|integralmente|somente|apenas|totalmente|total|absolut[oa]s?|absolutamente|complet[oa]|completamente|imediat[oa]|imediatamente|definitiv[oa]|definitivamente|qualquer|nenhuma?|todos|todas|inteiramente|unicamente|estritamente)(?=$|[^\p{L}])/iu;
+  function pistas(q){
+    var g = q.gabarito, c = String(q.alternativas[g]), d = [];
+    var o = Object.keys(q.alternativas).filter(function(l){ return l !== g; }).map(function(l){ return [l, String(q.alternativas[l])]; });
+    if (o.length < 3) return d;
+    var med = Math.round(o.reduce(function(a, x){ return a + x[1].length; }, 0) / o.length), max = Math.max.apply(null, o.map(function(x){ return x[1].length; }));
+    if (c.length > max && c.length > med * 1.15 && c.length - med > 12) d.push('A alternativa correta (' + g + ') tem ' + c.length + ' caracteres e as erradas têm em média ' + med + '. Encurte a ' + g + ' para no máximo ' + Math.round(med * 1.05) + ' caracteres ou detalhe pelo menos duas erradas até passarem de ' + c.length + '.');
+    var m = o.map(function(x){ return [x[0], (x[1].match(ABSOLUTA) || [])[2]]; }).filter(function(x){ return x[1]; });
+    if (m.length >= 2 && !ABSOLUTA.test(c)) d.push('Estas erradas se entregam por palavra absoluta: ' + m.map(function(x){ return x[0] + ' ("' + x[1] + '")'; }).join(', ') + '. Reescreva cada uma com um erro de conteúdo, sem palavra desse tipo.');
+    return d;
+  }
   var num = function(v){ var m = String(v == null ? '' : v).match(/\d+/); return m ? Number(m[0]) : null; };
   // Lê o parecer da revisora. Só é aprovação quando ela aprova de forma explícita.
   function lerParecer(d){
@@ -426,6 +448,7 @@ var Engine = (function(){
     var ref = String(V.referencia || '').trim();
     if (ehQ && ref && ref !== '(nenhum)' && !/\{referencia\}/.test(P.criterios + P.revisar)) crit += '\n\nMATERIAL DE REFERÊNCIA (fonte principal para conferir o conteúdo; se ele contrariar a sua memória, vale o material):\n{referencia}';
     var autorSys = P.autorSys;
+    if (ehQ) V.gabaritos = sortear(Math.max(1, Number(V.quantidade) || 5), V.tipo);
     var comuns = { criterios: fill(crit, V), formato_corrigido: P.formato };
 
     /* ----- criação ----- */
@@ -676,6 +699,21 @@ var Engine = (function(){
       return volta;
     }
 
+    /* ----- pistas: medidas pelo app, corrigidas pela autora antes da revisão ----- */
+    if (ehQ && author.tipo !== 'manual') for (var pt = 1; pt <= 3; pt++) {
+      var lp = []; itens.forEach(function(q){ pistas(q).forEach(function(x){ lp.push({ questao: q.numero, qs: [q.numero], criterio: 'Pista', problema: x }); }); });
+      if (!lp.length) { if (pt > 1) log({ k: 'ok', ai: 'Conferência', msg: 'Pistas eliminadas' }); break; }
+      log({ k: 'warn', ai: 'Conferência', msg: (pt > 2 ? 'Ainda há pista' : 'Pista que entrega a resposta') + rotulo(juntar(lp)) + (pt > 2 ? '; segue assim para a revisão' : '; a autora vai reescrever'), raw: fmtErros(lp) });
+      if (pt > 2) break;
+      try {
+        var cp = await corrigir(lp, 'Suas questões têm pistas que entregam a resposta a quem não estudou. Reescreva só as alternativas indicadas: mantenha o enunciado, a letra do gabarito e uma única alternativa correta.');
+        nova(cp.itens, author.nome, 'retirou pistas');
+      } catch (e) {
+        if (/interrompida|Limite de \d+ chamadas/.test(e.message)) throw e;
+        log({ k: 'warn', ai: author.nome, msg: 'Não conseguiu retirar as pistas: ' + e.message }); break;
+      }
+    }
+
     /* ----- cadeia ----- */
     for (i = 0; i < revs.length; i++) {
       if (status[i].pulada) todos().forEach(function(n){ status[i].v[n] = { ok: false, motivo: 'pulada' }; });
@@ -720,7 +758,7 @@ var Engine = (function(){
     log({ k: 'ok', ai: 'Sistema', msg: 'Cadeia concluída' });
     return { trabalho: trabalho, status: status, versoes: versoes, questoes: porQuestao };
   }
-  return { run: run, extractJSON: extractJSON, fill: fill, fmtErros: fmtErros };
+  return { run: run, extractJSON: extractJSON, fill: fill, fmtErros: fmtErros, pistas: pistas };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;
 </script>
@@ -901,8 +939,16 @@ async function callOnce(ai, sys, user){
 /* ---------- Prompts padrão ---------- */
 const DEF = {
   questoes: {
-    autorSys: `Você é um elaborador sênior de questões de concursos públicos brasileiros, especialista no estilo da banca {banca}. Você só cria questões dentro do conteúdo do edital informado, com fundamento em lei vigente, súmula ou jurisprudência consolidada. Cada questão tem exatamente uma resposta correta e nenhuma brecha para anulação.`,
-    gerar: `Crie {quantidade} questões inéditas para o cargo de {cargo}, banca {banca}, formato: {tipo}, nível {nivel}.
+    autorSys: `Você é um elaborador sênior de questões de concursos públicos brasileiros, especialista no estilo da banca {banca}, para o cargo de {cargo}.
+
+Princípios que valem em toda mensagem:
+- Só afirme o que você tem segurança de estar certo. Na dúvida sobre data, número, artigo de lei, autor ou obra, não use o dado: cobre outro ponto que você domina.
+- Nunca invente lei, artigo, súmula, julgado, autor, obra, página ou citação.
+- Se houver material de referência, ele vale mais do que a sua memória.
+- Cada questão tem uma, e só uma, alternativa que uma banca aceitaria como correta.
+- Escreva em português correto, com nomes próprios na grafia usada no Brasil.
+- Responda no formato JSON pedido em cada mensagem, sem texto antes ou depois.`,
+    gerar: `Crie {quantidade} questões inéditas para o cargo de {cargo}, banca {banca}, formato: {tipo}. Todas de nível {nivel}.
 
 TEMA DO EDITAL (as questões não podem sair dele):
 {tema}
@@ -910,25 +956,56 @@ TEMA DO EDITAL (as questões não podem sair dele):
 MATERIAL DE REFERÊNCIA (pode estar vazio):
 {referencia}
 
-Regras:
-- Cada questão cobra o tema acima, sem extrapolar o edital.
-- Apenas uma alternativa correta. As erradas são plausíveis, mas inequivocamente erradas.
-- Nada de ambiguidade, enunciado incompleto, termo com dupla interpretação ou erro de português que possa gerar recurso.
-- Fundamente o gabarito em lei vigente (com artigo), súmula ou entendimento consolidado.
-- O comentário explica por que a correta está certa e por que cada errada está errada.
+NÍVEL
+- Fácil: reconhecer ou aplicar diretamente um conceito fundamental.
+- Médio: aplicar a um caso, comparar conceitos ou interpretar.
+- Difícil: distinguir conceitos próximos, integrar conhecimentos ou aplicar exceção.
+A dificuldade vem do conteúdo, nunca de ambiguidade, pegadinha ou linguagem rebuscada.
+
+ENUNCIADO
+- Cada questão cobra um ponto diferente do tema e traz tudo o que é preciso para responder.
+- O comando é claro: "é correto afirmar que", "assinale a alternativa correta" ou o equivalente da banca.
+- Em interpretação de texto, tipologia ou gênero, inclua no enunciado um texto-base completo, escrito por você, sem atribuir a autor real. A resposta precisa estar sustentada no texto.
+- Em matemática e raciocínio lógico, faça a conta e confira o resultado antes de montar as alternativas.
+
+ALTERNATIVAS
+- Gabaritos desta rodada, já sorteados: {gabaritos}. Monte cada questão com a resposta correta nessa letra.
+- Cada errada parte de uma confusão real de candidato: conceito vizinho, época trocada, causa por consequência, regra por exceção. Ela tem um erro só, específico e demonstrável.
+- Não marque a errada com palavras como "sempre", "nunca", "exclusivamente", "apenas", "totalmente", "imediata", "definitiva" ou "absoluta". Quem não estudou descarta essas alternativas sem saber o conteúdo.
+- Tamanho e detalhamento parecidos nas cinco. A correta não pode ser a mais longa nem a mais completa: se for, encurte-a ou detalhe as outras.
+- Nenhuma alternativa repete a ideia de outra, e nenhuma errada pode ser defendida num recurso.
+
+COMENTÁRIO
+- Comece pela letra correta e explique a regra ou o fato que a sustenta.
+- Depois explique cada errada separadamente, pela letra: qual é o erro e qual seria a forma certa. Não agrupe letras.
+
+FUNDAMENTO
+- Matéria jurídica: a norma e o artigo, só se tiver certeza do número.
+- Outras matérias: o conceito, a regra gramatical, o fato histórico ou o cálculo. Não cite autor ou livro sem certeza.
+
+ANTES DE RESPONDER, confira em silêncio cada questão: resolva-a do zero; veja se a letra bate com o gabarito e com o comentário; procure uma segunda alternativa defensável; compare o tamanho das alternativas; revise a ortografia. Se algo falhar, refaça a questão.
 
 Responda SOMENTE com JSON neste formato:
-{"questoes":[{"numero":1,"enunciado":"...","alternativas":{"A":"...","B":"...","C":"...","D":"...","E":"..."},"gabarito":"A","comentario":"...","topico_edital":"...","fundamento":"Art. X da Lei Y"}]}
+{"questoes":[{"numero":1,"enunciado":"...","alternativas":{"A":"...","B":"...","C":"...","D":"...","E":"..."},"gabarito":"A","comentario":"...","topico_edital":"...","fundamento":"..."}]}
 Para Certo ou Errado, use "alternativas":{"C":"Certo","E":"Errado"} e gabarito "C" ou "E".`,
-    revSys: `Você é um revisor rigoroso de questões de concurso, a serviço de uma banca que não pode ter nenhuma questão anulada. Seu trabalho é encontrar problemas reais, não reescrever por gosto pessoal. Seja honesto: se estiver certo, aprove.`,
-    criterios: `1. Pertinência: a questão cobra o tema do edital abaixo, sem extrapolar.
-2. Correção: o conteúdo está certo e de acordo com a lei vigente, súmulas e jurisprudência atual (verifique se a lei não foi alterada).
-3. Resposta única: existe uma, e só uma, alternativa correta.
-4. Anulação: não há ambiguidade, erro material, enunciado incompleto, termo com dupla interpretação ou qualquer brecha para recurso.
-5. Gabarito e comentário: o gabarito está certo, e o comentário é coerente com ele e com o tema.
-6. Estilo: o formato segue a banca {banca}.
+    revSys: `Você é um auditor técnico de questões de concurso, com experiência em bancas examinadoras e em recursos de candidatos. Seu trabalho não é concordar com o elaborador, e sim achar a falha que faria a questão ser anulada ou ensinar algo errado.
 
-Tema do edital: {tema}`,
+Como você trabalha:
+- Confira cada afirmação pelo conteúdo: enunciado, as alternativas uma a uma, gabarito e comentário.
+- Só aponte erro que você consiga demonstrar. Diga o que está errado e qual é o correto. Suspeita sem fundamento não é erro.
+- Não aponte gosto pessoal, estilo ou melhoria opcional.
+- Não invente fonte nem diga que consultou documento a que não teve acesso.
+- Não reescreva nem devolva as questões: quem corrige é a autora. Responda só no formato JSON pedido em cada mensagem.`,
+    criterios: `1. Pertinência: a questão cobra o tema do edital abaixo, sem extrapolar.
+2. Correção: fatos, conceitos, datas, contas e grafia de nomes estão certos. Se envolver lei, está de acordo com a norma vigente.
+3. Resposta única: a alternativa do gabarito está certa, e nenhuma outra pode ser defendida num recurso.
+4. Enunciado: está completo, sem ambiguidade e sem erro de português que mude o sentido. Questão de interpretação traz o texto-base.
+5. Comentário: é coerente com o gabarito, explica cada alternativa pela letra certa e não contém informação errada.
+6. Fontes: não há lei, artigo, súmula, autor ou obra que pareça inventado.
+7. Distratores: nenhuma errada é absurda a ponto de ser descartada sem conhecer a matéria.
+
+Tema do edital: {tema}
+Banca: {banca}`,
     formato: `{"questoes":[ ...todas as questões, no mesmo formato... ]}`,
     cegas: `Resolva a prova abaixo como um candidato muito bem preparado para a banca {banca}. O gabarito NÃO foi informado, de propósito: chegue à resposta pelo seu próprio raciocínio.
 
@@ -943,7 +1020,60 @@ PROVA:
 Em cada questão, analise todas as alternativas antes de responder. Se outra alternativa também puder ser defendida num recurso, informe a letra em "outra_defensavel"; se não, use null.
 
 Responda SOMENTE com JSON:
-{"respostas": [{"questao": 1, "resposta": "B", "outra_defensavel": null, "motivo": "fundamento em uma ou duas frases"}]}`
+{"respostas": [{"questao": 1, "resposta": "B", "outra_defensavel": null, "motivo": "fundamento em uma ou duas frases"}]}`,
+    revisar: `Revise o trabalho abaixo. Você é a revisora nº {numero} da cadeia.
+
+CRITÉRIOS:
+{criterios}
+
+TRABALHO:
+{trabalho}
+
+Analise uma questão de cada vez. Aponte apenas erros reais, que afetem a correção, a validade ou o risco de anulação. Em "problema", escreva o trecho errado e por que está errado; em "sugestao", a correção. Se a questão estiver certa, aprove: inventar erro também atrapalha.
+
+Responda SOMENTE com JSON, sem devolver as questões:
+{"aprovado": true, "erros": [], "observacao": "..."}
+ou
+{"aprovado": false, "erros": [{"questao": 1, "criterio": "...", "problema": "...", "sugestao": "..."}], "observacao": "..."}`,
+    responder: `A revisora {revisora} apontou erros no seu trabalho. Para cada um, refaça a questão do zero e só então decida. Concorde quando o erro for real. Discorde quando não for, com o fundamento: não concorde só para encerrar a discussão, porque isso estraga uma questão certa.
+
+SEU TRABALHO ATUAL:
+{trabalho}
+
+ERROS APONTADOS:
+{erros}
+
+Responda SOMENTE com JSON:
+{"respostas": [{"erro": 1, "concorda": true, "justificativa": "..."}], "versao_corrigida": {formato_corrigido}}
+
+Se concordar com pelo menos um erro, "versao_corrigida" traz TODAS as questões recebidas acima, completas e com a mesma numeração, corrigindo só os erros com que você concordou. Depois de corrigir, confira se gabarito, alternativas e comentário continuam combinando. Se discordar de todos, use "versao_corrigida": null.`,
+    julgar: `Você é a juíza de uma divergência. A revisora {revisora} apontou erros no trabalho abaixo, e a autora discordou. Resolva você mesma cada questão antes de ler os argumentos e depois decida, item por item, se o erro procede.
+
+- Procede: há erro de conteúdo, gabarito errado, segunda alternativa defensável, ambiguidade real ou comentário incorreto.
+- Não procede: é preferência de estilo, melhoria opcional, ou a revisora se enganou.
+Decida pelo conteúdo, não por quem argumentou melhor.
+
+CRITÉRIOS:
+{criterios}
+
+TRABALHO:
+{trabalho}
+
+DIVERGÊNCIAS:
+{contestacoes}
+
+Responda SOMENTE com JSON:
+{"decisoes": [{"erro": 1, "procede": true, "justificativa": "..."}]}`,
+    corrigir: `{origem}
+
+SEU TRABALHO ATUAL:
+{trabalho}
+
+ERROS A CORRIGIR:
+{erros}
+
+Corrija todos esses erros sem mexer no que está certo e devolva todas as questões recebidas, com a mesma numeração. Se mudar uma alternativa ou o gabarito, atualize o comentário inteiro. Antes de responder, resolva de novo a questão corrigida e confira se só uma alternativa está certa. Responda SOMENTE com JSON:
+{"versao_corrigida": {formato_corrigido}, "resumo": "o que mudou"}`
   },
   livre: {
     autorSys: `Você é um especialista cuidadoso. Execute a tarefa com precisão e completude.`,
@@ -1010,7 +1140,7 @@ Corrija todos esses erros sem mexer no que está certo. Responda SOMENTE com JSO
 };
 const PLAB = {autorSys:'Papel da autora', gerar:'Pedido de criação', revSys:'Papel das revisoras', criterios:'Critérios de revisão', formato:'Formato da versão corrigida', cegas:'Resolução às cegas (a revisora não vê o gabarito)', revisar:'Revisão', responder:'Autora responde aos erros', julgar:'Julgamento de divergência', corrigir:'Correção obrigatória'};
 let over = store.get('prompts', {});
-const promptsDe = modo => Object.assign({}, DEF[modo], DEF.comum, over[modo] || {});
+const promptsDe = modo => Object.assign({}, DEF.comum, DEF[modo], over[modo] || {});
 
 /* ---------- Abas ---------- */
 document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => aba(b.dataset.t)));
@@ -1069,6 +1199,7 @@ function atualizarPlacar(status){
 /* ---------- Rodízio ---------- */
 const usoDe = a => a.uso === 'sempre' || a.uso === 'sorteio' ? a.uso : 'rodizio';
 let pausa = store.get('pausa', {});
+const semChaveAinda = a => a.tipo !== 'manual' && !a.semChave && !chaveDe(a);
 const emPausa = a => pausa[a.id] && pausa[a.id] > Date.now();
 function pausar(ai, e){
   if (!ai || !ai.id) return;
@@ -1079,7 +1210,7 @@ function pausar(ai, e){
 }
 const tamGrupo = () => Math.max(0, Math.floor(+$('grupo').value || 0));
 function escolherGrupo(modoInop){
-  const at = ias.filter(a => a.ativo), livres = at.filter(a => !emPausa(a));
+  const at = ias.filter(a => a.ativo && !semChaveAinda(a)), livres = at.filter(a => !emPausa(a));
   const sorteios = [];
   const inop = livres.filter(a => usoDe(a) === 'sorteio').filter(a => {
     const entra = modoInop === 'todas' ? true : modoInop === 'nenhuma' ? false : Math.random() * 100 < (+a.chance || 30);
@@ -1151,6 +1282,7 @@ function renderIAs(){
       <div class="grid2"><div><label>Participação</label><select data-f="uso"><option value="rodizio"${usoDe(a) === 'rodizio' ? ' selected' : ''}>Rodízio</option><option value="sempre"${usoDe(a) === 'sempre' ? ' selected' : ''}>Sempre</option><option value="sorteio"${usoDe(a) === 'sorteio' ? ' selected' : ''}>Inopinada (por sorteio)</option></select></div>
         ${a.uso === 'sorteio' ? `<div><label>Chance de entrar (%)</label><input data-f="chance" type="number" min="1" max="100" value="${esc(a.chance || 30)}"></div>` : ''}</div>
       ${emPausa(a) ? `<p style="margin:8px 0 0;color:var(--warn)">Em pausa até ${new Date(pausa[a.id]).toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'})} (cota ou servidor cheio). <button data-a="despausar" style="min-height:32px;padding:2px 10px">Liberar agora</button></p>` : ''}
+      ${a.ativo && semChaveAinda(a) ? '<p style="margin:8px 0 0;color:var(--warn)">Sem chave: não participa até você colar uma. IAs do mesmo provedor podem usar a mesma chave.</p>' : ''}
       ${placar(a)}
       <div class="row" style="margin-top:8px"><label class="chk" style="margin:0"><input type="checkbox" data-f="ativo"${a.ativo ? ' checked' : ''}> Ativa na cadeia</label>
         ${a.link ? `<a href="${esc(a.link)}" target="_blank" rel="noopener">Pegar chave</a>` : ''}<span class="mut" data-msg></span></div>
@@ -1217,18 +1349,23 @@ infoGrupo();
 
 /* ---------- Prompts ---------- */
 function renderPrompts(){
+  $('btnVoltaP').hidden = temMeus() || !store.get('promptsAntes', null);
+  const ed = Object.keys(over[$('modo').value] || {});
+  $('promptsInfo').textContent = ed.length ? 'Você editou: ' + ed.map(k => PLAB[k]).join(', ') + '. Os outros são os padrões do app.' : 'Todos são os padrões do app.';
   const modo = $('modo').value, p = promptsDe(modo);
   $('listaPrompts').innerHTML = Object.keys(PLAB).filter(k => p[k] != null).map(k => `<label for="p_${k}">${PLAB[k]}</label><textarea id="p_${k}" data-p="${k}" style="min-height:${k === 'formato' ? 60 : 140}px">${esc(p[k])}</textarea>`).join('');
 }
 $('listaPrompts').addEventListener('input', e => {
   const k = e.target.dataset.p; if (!k) return;
-  const modo = $('modo').value, comum = k in DEF.comum;
+  const modo = $('modo').value, comum = k in DEF.comum && !(k in DEF.questoes);
   over[modo] = over[modo] || {};
   over[modo][k] = e.target.value;
   if (comum) { over.questoes = over.questoes || {}; over.livre = over.livre || {}; over.questoes[k] = over.livre[k] = e.target.value; }
   store.set('prompts', over);
 });
-$('btnResetP').addEventListener('click', () => { over = {}; store.set('prompts', over); renderPrompts(); });
+const temMeus = () => Object.values(over).some(v => Object.keys(v || {}).length);
+$('btnResetP').addEventListener('click', () => { if (temMeus()) store.set('promptsAntes', over); over = {}; store.set('prompts', over); renderPrompts(); });
+$('btnVoltaP').addEventListener('click', () => { over = store.get('promptsAntes', {}); store.set('prompts', over); renderPrompts(); });
 
 /* ---------- Janelas: manual e decisão ---------- */
 function manual(ai, texto){
@@ -1590,6 +1727,8 @@ async function iniciar(job){
   if (job) addLog({k:'info', ai:'Fila', msg: 'Item ' + job.pos + ': ' + job.assunto + (job.tema !== job.assunto ? ' › ' + job.tema : '') + ' · ' + job.nivel});
   else aba('exec');
   if (sorteios.length) addLog({k:'info', ai:'Sorteio', msg: sorteios.join(' · ')});
+  const semCh = ias.filter(a => a.ativo && semChaveAinda(a));
+  if (semCh.length) addLog({k:'warn', ai:'Aviso', msg: 'Fora desta execução por falta de chave: ' + semCh.map(a => a.nome).join(', ') + '. Cole a chave na aba IAs.'});
   addLog({k:'info', ai:'Grupo', msg: ativos.map((a, i) => a.nome + (i === 0 ? ' (autora)' : '')).join(', ')});
   const t0 = Date.now(), qtd = modo === 'questoes' ? Math.max(1, +vars.quantidade || 5) : 5;
   try {
