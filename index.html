@@ -321,29 +321,76 @@ var Engine = (function(){
     }).join('\n');
   }
 
+  /* ----- conferência da estrutura das questões ----- */
+  function letrasDe(tipo){
+    tipo = String(tipo || '');
+    if (/certo/i.test(tipo)) return ['C', 'E'];
+    if (/5 alternativas/.test(tipo)) return ['A', 'B', 'C', 'D', 'E'];
+    if (/4 alternativas/.test(tipo)) return ['A', 'B', 'C', 'D'];
+    return null;
+  }
+  function arrumar(q, tipo){
+    q = Object.assign({}, q);
+    var alt = q.alternativas || {}, novo = {};
+    if (Array.isArray(alt)) alt.forEach(function(t, k){ novo['ABCDEFGH'[k]] = String(t).replace(/^\(?[A-H][).]\s*/, ''); });
+    else Object.keys(alt).forEach(function(k){ novo[k.replace(/[^A-Za-z]/g, '').toUpperCase() || k] = alt[k]; });
+    q.alternativas = novo;
+    var g = String(q.gabarito == null ? '' : q.gabarito).trim();
+    if (/certo/i.test(tipo || '') && /^(certo|errado)$/i.test(g)) g = g[0];
+    var m = g.match(/^(?:(?:letra|alternativa)\s+)?\(?([A-Ha-h])(?![A-Za-zÀ-ÿ])/i);
+    q.gabarito = m ? m[1].toUpperCase() : g;
+    return q;
+  }
+  function defeitos(q, tipo){
+    var d = [], L = letrasDe(tipo), k = Object.keys(q.alternativas), n = 'Questão ' + q.numero + ': ';
+    if (!String(q.enunciado || '').trim()) d.push(n + 'sem enunciado');
+    if (L && (k.length !== L.length || L.some(function(l){ return k.indexOf(l) < 0; }))) d.push(n + 'deveria ter as alternativas ' + L.join(', ') + ' e veio com ' + (k.join(', ') || 'nenhuma'));
+    if (k.indexOf(q.gabarito) < 0) d.push(n + 'o gabarito "' + q.gabarito + '" não existe entre as alternativas');
+    var t = k.map(function(x){ return String(q.alternativas[x] == null ? '' : q.alternativas[x]).trim().toLowerCase(); });
+    if (t.some(function(x){ return !x; })) d.push(n + 'tem alternativa vazia');
+    else if (t.some(function(x, i){ return t.indexOf(x) !== i; })) d.push(n + 'tem alternativas iguais');
+    return d;
+  }
+  function lerQuestoes(x){
+    if (typeof x === 'string') x = extractJSON(x);
+    var l = Array.isArray(x) ? x : x && x.questoes;
+    if (!Array.isArray(l) || !l.length) throw new Error('A resposta não trouxe questões');
+    return l.filter(function(q){ return q && typeof q === 'object'; });
+  }
+  var num = function(v){ var m = String(v == null ? '' : v).match(/\d+/); return m ? Number(m[0]) : null; };
+  // Lê o parecer da revisora. Só é aprovação quando ela aprova de forma explícita.
+  function lerParecer(d){
+    var e = d.erros, temLista = Array.isArray(e);
+    var erros = temLista ? e.filter(Boolean).map(function(x){ return typeof x === 'object' ? x : { problema: String(x) }; }) : [];
+    var ap = d.aprovado, reprova = ap === false || /^\s*(false|n[aã]o|reprovad)/i.test(typeof ap === 'string' ? ap : '');
+    var aprova = ap === true || /^\s*(true|sim|aprovad)/i.test(typeof ap === 'string' ? ap : '');
+    if (erros.length) return { erros: erros };
+    if (aprova) return { erros: [] };
+    return { duvida: true, reprova: reprova, observacao: d.observacao };
+  }
+
   async function run(o){
     var ais = o.ais;
     if (!ais || ais.length < 2) throw fatal('Cadastre e ative pelo menos 2 IAs (1 autora e 1 revisora).');
     var author = ais[0], revs = ais.slice(1);
     var P = o.prompts, V = Object.assign({}, o.vars);
-    var modo = o.modo;
+    var modo = o.modo, ehQ = modo === 'questoes';
     var S = o.settings || {};
-    var maxR = Math.max(1, S.maxRodadas || 2), maxPassos = S.maxPassos || 80;
-    var status = revs.map(function(r){ return { id: r.id, nome: r.nome, estado: 'pendente', rodadas: 0, corrigido: false, apontou: 0, confirmados: 0 }; });
-    var versoes = [];
-    var passos = 0;
+    var maxR = Math.max(1, S.maxRodadas || 2), maxPassos = S.maxPassos || 80, maxCiclos = 3;
+    var status = revs.map(function(r){ return { id: r.id, nome: r.nome, estado: 'pendente', rodadas: 0, corrigido: false, apontou: 0, confirmados: 0, viu: 0, revisou: false }; });
+    var versoes = [], ver = 0, trabalho = '';
+    var passos = 0, i = 0, ciclo = 1;
     var log = function(e){ if (o.log) o.log(e); };
-    var i = 0;
-    var prog = function(fase, ai){ if (o.progress) o.progress({ feitas: i + (fase === 'criando' ? 0 : 1), total: revs.length + 1, fase: fase, ai: ai }); };
+    var prog = function(fase, ai){ if (o.progress) o.progress({ feitas: ciclo > 1 || fase === 'fim' ? revs.length : i + (fase === 'criando' ? 0 : 1), total: revs.length + 1, fase: fase, ai: ai }); };
 
     function callAI(ai, sys, user){
       if (o.shouldStop && o.shouldStop()) throw fatal('Execução interrompida.');
       if (++passos > maxPassos) throw fatal('Limite de ' + maxPassos + ' chamadas atingido. A cadeia parou para não ficar em loop.');
       return ai.tipo === 'manual' ? o.manual(ai, sys + '\n\n---\n\n' + user) : o.call(ai, sys, user);
     }
-    async function ask(ai, sysT, userT, extra, wantJSON){
+    async function ask(ai, sysT, userT, extra, wantJSON, aviso){
       var vars = Object.assign({}, V, extra || {});
-      var sys = fill(sysT, vars), user = fill(userT, vars);
+      var sys = fill(sysT, vars), user = fill(userT, vars) + (aviso || '');
       var txt = await callAI(ai, sys, user);
       if (!wantJSON) return { raw: txt };
       try { return { raw: txt, data: extractJSON(txt) }; }
@@ -352,131 +399,232 @@ var Engine = (function(){
         return { raw: txt, data: extractJSON(txt) };
       }
     }
-    function norm(x){
-      if (x && typeof x === 'object') return JSON.stringify(x, null, 2);
-      var s = String(x == null ? '' : x).trim();
-      if (modo === 'questoes') { try { return JSON.stringify(extractJSON(s), null, 2); } catch (e) {} }
-      return s;
+    var emTexto = function(l){ return JSON.stringify({ questoes: l }, null, 2); };
+    function nova(v, por, motivo){
+      if (v !== trabalho) ver++;
+      trabalho = v; versoes.push({ texto: v, por: por, motivo: motivo });
     }
-    function nova(v, por, motivo){ versoes.push({ texto: v, por: por, motivo: motivo }); return v; }
 
+    // As revisoras também recebem o material de referência
+    var crit = P.criterios;
+    var ref = String(V.referencia || '').trim();
+    if (ehQ && ref && ref !== '(nenhum)' && !/\{referencia\}/.test(P.criterios + P.revisar)) crit += '\n\nMATERIAL DE REFERÊNCIA (fonte principal para conferir o conteúdo; se ele contrariar a sua memória, vale o material):\n{referencia}';
     var autorSys = P.autorSys;
-    var comuns = { criterios: fill(P.criterios, V), formato_corrigido: P.formato };
+    var comuns = { criterios: fill(crit, V), formato_corrigido: P.formato };
 
+    /* ----- criação ----- */
     log({ k: 'info', ai: author.nome, msg: 'Criando o trabalho' });
     prog('criando', author.nome);
-    var g = await ask(author, autorSys, P.gerar, comuns, false);
-    var trabalho = nova(norm(g.raw), author.nome, 'versão inicial');
+    if (!ehQ) {
+      var g = await ask(author, autorSys, P.gerar, comuns, false);
+      if (!String(g.raw || '').trim()) throw fatal('A autora devolveu uma resposta vazia.');
+      nova(String(g.raw).trim(), author.nome, 'versão inicial');
+    } else {
+      var boas = null, aviso = '', ruins = [];
+      for (var t = 1; t <= 2; t++) {
+        var g1 = await ask(author, autorSys, P.gerar, comuns, false, aviso), lidas;
+        try { lidas = lerQuestoes(g1.raw).map(function(q, k){ q = arrumar(q, V.tipo); q.numero = k + 1; return q; }); }
+        catch (e) {
+          log({ k: 'warn', ai: author.nome, msg: 'Resposta fora do formato' + (t < 2 ? '; pedindo de novo' : ''), raw: g1.raw });
+          aviso = '\n\nIMPORTANTE: sua resposta anterior não veio no formato. Responda SOMENTE com o JSON pedido, completo.'; continue;
+        }
+        var ok = lidas.filter(function(q){ return !defeitos(q, V.tipo).length; });
+        var rui = []; lidas.forEach(function(q){ rui = rui.concat(defeitos(q, V.tipo)); });
+        if (!boas || ok.length > boas.length) { boas = ok; ruins = rui; }
+        if (!rui.length) break;
+        log({ k: 'warn', ai: 'Conferência', msg: rui.length + ' defeito(s) de estrutura' + (t < 2 ? '; pedindo de novo à autora' : ''), raw: rui.join('\n') });
+        aviso = '\n\nIMPORTANTE: sua resposta anterior tinha estes defeitos:\n' + rui.join('\n') + '\nRefaça o conjunto completo sem eles.';
+      }
+      if (!boas || !boas.length) throw fatal('A autora não devolveu nenhuma questão no formato correto.');
+      if (ruins.length) log({ k: 'warn', ai: 'Conferência', msg: 'Questões com defeito foram descartadas; seguem ' + boas.length, raw: ruins.join('\n') });
+      boas.forEach(function(q, k){ q.numero = k + 1; });
+      if (V.quantidade && boas.length < Number(V.quantidade)) log({ k: 'warn', ai: 'Conferência', msg: 'Pedidas ' + V.quantidade + ', válidas ' + boas.length });
+      nova(emTexto(boas), author.nome, 'versão inicial');
+    }
     log({ k: 'info', ai: author.nome, msg: 'Trabalho criado', raw: trabalho });
 
+    /* ----- correção: nunca perde questão ----- */
+    function aplicar(v, lista){
+      if (!ehQ) {
+        var s = typeof v === 'object' ? JSON.stringify(v, null, 2) : String(v).trim();
+        if (!s) throw new Error('versão vazia');
+        return s;
+      }
+      var atuais = JSON.parse(trabalho).questoes;
+      var vindas = lerQuestoes(v).map(function(q){ q = arrumar(q, V.tipo); q.numero = num(q.numero); return q; });
+      var nums = vindas.map(function(q){ return q.numero; });
+      var repetido = nums.some(function(n, k){ return nums.indexOf(n) !== k; });
+      var conhecidos = nums.every(function(n){ return atuais.some(function(q){ return q.numero === n; }); });
+      if (vindas.length === atuais.length) {
+        if (repetido || !conhecidos) vindas.forEach(function(q, k){ q.numero = atuais[k].numero; });
+      } else {
+        var citadas = lista.map(function(e){ return num(e.questao); });
+        if (repetido || !conhecidos || citadas.indexOf(null) >= 0 || nums.some(function(n){ return citadas.indexOf(n) < 0; }) || citadas.some(function(n){ return nums.indexOf(n) < 0; }))
+          throw new Error('vieram ' + vindas.length + ' de ' + atuais.length + ' questões');
+        log({ k: 'info', ai: 'Conferência', msg: 'A autora devolveu só a(s) corrigida(s); as outras ' + (atuais.length - vindas.length) + ' foram mantidas' });
+      }
+      var d = []; vindas.forEach(function(q){ d = d.concat(defeitos(q, V.tipo)); });
+      if (d.length) throw new Error(d.join('; '));
+      return emTexto(atuais.map(function(q){
+        var n = vindas.find(function(x){ return x.numero === q.numero; });
+        return n ? Object.assign({}, q, n) : q;
+      }));
+    }
     async function corrigir(lista, origem){
       prog('corrigindo', author.nome);
-      var r = await ask(author, autorSys, P.corrigir, Object.assign({}, comuns, { trabalho: trabalho, erros: fmtErros(lista), origem: origem }), true);
-      if (r.data.versao_corrigida == null) throw new Error('A autora não devolveu a versão corrigida');
-      return { texto: norm(r.data.versao_corrigida), resumo: r.data.resumo || '' };
+      var aviso = '', erro;
+      for (var t = 1; t <= 2; t++) {
+        var r;
+        try { r = await ask(author, autorSys, P.corrigir, Object.assign({}, comuns, { trabalho: trabalho, erros: fmtErros(lista), origem: origem }), true, aviso); }
+        catch (e) { throw e.fatal ? e : fatal('A autora não conseguiu corrigir: ' + e.message); }
+        try {
+          if (r.data.versao_corrigida == null) throw new Error('faltou a versão corrigida');
+          return { texto: aplicar(r.data.versao_corrigida, lista), resumo: r.data.resumo || '' };
+        } catch (e) {
+          erro = e.message;
+          log({ k: 'warn', ai: 'Conferência', msg: 'Correção recusada: ' + erro });
+          aviso = '\n\nIMPORTANTE: sua correção anterior foi recusada (' + erro + '). Devolva o conjunto COMPLETO, com todas as questões e a mesma numeração.';
+        }
+      }
+      throw fatal('A autora devolveu a correção com defeito duas vezes: ' + erro);
     }
 
-    while (i < revs.length) {
-      var r = revs[i], st = status[i], rev;
-      prog('revisando', r.nome);
-      try {
-        rev = await ask(r, P.revSys, P.revisar, Object.assign({}, comuns, { trabalho: trabalho, numero: i + 1 }), true);
-      } catch (e) {
-        if (e.fatal) throw e;
-        st.estado = 'pulada'; st.motivo = e.message;
-        log({ k: 'warn', ai: r.nome, msg: 'Pulada: ' + e.message });
-        i++; continue;
-      }
-      st.rodadas++;
-      var erros = Array.isArray(rev.data.erros) ? rev.data.erros.filter(Boolean) : [];
-      if (erros.length === 0) {
-        st.estado = st.corrigido ? 'aprovou após correção' : 'aprovou';
-        log({ k: 'ok', ai: r.nome, msg: 'Aprovou' + (rev.data.observacao ? ': ' + rev.data.observacao : ''), raw: rev.raw });
-        i++; continue;
-      }
-      st.apontou += erros.length;
-      log({ k: 'bad', ai: r.nome, msg: 'Apontou ' + erros.length + ' erro(s)', raw: fmtErros(erros) });
-
-      // A autora responde a cada erro
-      var resp;
-      prog('respondendo', author.nome);
-      try {
-        resp = await ask(author, autorSys, P.responder, Object.assign({}, comuns, { trabalho: trabalho, revisora: r.nome, erros: fmtErros(erros) }), true);
-      } catch (e) { if (e.fatal) throw e; throw fatal('A autora não conseguiu responder: ' + e.message); }
-      var rs = Array.isArray(resp.data.respostas) ? resp.data.respostas : [];
-      var aceitos = [], contestados = [];
-      erros.forEach(function(e, k){
-        var x = rs.find(function(y){ return Number(y && y.erro) === k + 1; });
-        if (x && x.concorda === false) contestados.push(Object.assign({}, e, { justificativa: x.justificativa || '' }));
-        else aceitos.push(e);
-      });
-
-      st.confirmados += aceitos.length;
-      if (aceitos.length) {
-        var nv = resp.data.versao_corrigida;
-        if (nv != null && nv !== '') {
-          trabalho = nova(norm(nv), author.nome, 'aceitou erro(s) de ' + r.nome);
-        } else {
-          var c0 = await corrigir(aceitos, 'Você concordou com estes erros apontados por ' + r.nome + '. Corrija-os.');
-          trabalho = nova(c0.texto, author.nome, 'aceitou erro(s) de ' + r.nome);
+    async function pedirParecer(r, n){
+      var extra = Object.assign({}, comuns, { trabalho: trabalho, numero: n });
+      var a = await ask(r, P.revSys, P.revisar, extra, true), p = lerParecer(a.data);
+      if (p.duvida) {
+        log({ k: 'warn', ai: r.nome, msg: p.reprova ? 'Reprovou sem listar os erros; pedindo que explique' : 'Parecer incompleto; pedindo de novo', raw: a.raw });
+        var obs = p.reprova ? p.observacao : '';
+        a = await ask(r, P.revSys, P.revisar, extra, true, '\n\nIMPORTANTE: seu parecer anterior ' + (p.reprova ? 'reprovou o trabalho' + (obs ? ' com a observação "' + obs + '"' : '') + ', mas não listou os erros' : 'veio incompleto') + '. Preencha "aprovado" e, se reprovar, liste cada erro em "erros".');
+        var reprovou = p.reprova; p = lerParecer(a.data);
+        if (p.duvida) {
+          obs = p.observacao || obs;
+          if ((p.reprova || reprovou) && obs) p = { erros: [{ problema: String(obs) }] };
+          else throw new Error('parecer sem conclusão clara');
         }
-        st.corrigido = true;
-        log({ k: 'info', ai: author.nome, msg: 'Concordou com ' + aceitos.length + ' erro(s) e corrigiu', raw: trabalho });
       }
-
-      if (contestados.length) {
-        log({ k: 'warn', ai: author.nome, msg: 'Contestou ' + contestados.length + ' erro(s)', raw: fmtErros(contestados) });
-        var j = i + 1, julgado = false;
-        while (j < revs.length && !julgado) {
-          try {
-            prog('julgando', revs[j].nome);
-            var jr = await ask(revs[j], P.revSys, P.julgar, Object.assign({}, comuns, { trabalho: trabalho, revisora: r.nome, contestacoes: fmtErros(contestados) }), true);
-            var ds = Array.isArray(jr.data.decisoes) ? jr.data.decisoes : [];
-            var procedem = contestados.filter(function(c, k){
-              var d = ds.find(function(y){ return Number(y && y.erro) === k + 1; });
-              return !d || d.procede !== false;
-            });
-            log({ k: procedem.length ? 'bad' : 'ok', ai: revs[j].nome, msg: 'Julgou: ' + procedem.length + ' de ' + contestados.length + ' erro(s) procede(m)', raw: jr.raw });
-            st.confirmados += procedem.length;
-            if (procedem.length) {
-              var c1 = await corrigir(procedem, 'A IA ' + revs[j].nome + ' julgou que estes erros PROCEDEM. A correção é obrigatória: você não pode contestá-los de novo.');
-              trabalho = nova(c1.texto, author.nome, 'correção obrigatória (juíza: ' + revs[j].nome + ')');
-              log({ k: 'info', ai: author.nome, msg: 'Corrigiu por obrigação' + (c1.resumo ? ': ' + c1.resumo : ''), raw: trabalho });
-            }
-            st.estado = 'divergência julgada por ' + revs[j].nome;
-            julgado = true;
-            i = j; // a juíza agora faz a revisão normal dela
-          } catch (e) {
-            if (e.fatal) throw e;
-            status[j].estado = 'pulada'; status[j].motivo = e.message;
-            log({ k: 'warn', ai: revs[j].nome, msg: 'Pulada: ' + e.message });
-            j++;
-          }
-        }
-        if (!julgado) {
-          log({ k: 'warn', ai: 'Você', msg: 'Sem IA para julgar: decisão sua' });
-          prog('decidindo', 'Você');
-          var escolhidos = await o.decide({ contestados: contestados, trabalho: trabalho, revisora: r.nome });
-          st.confirmados += (escolhidos || []).length;
-          if (escolhidos && escolhidos.length) {
-            var c2 = await corrigir(escolhidos, 'O usuário julgou que estes erros PROCEDEM. A correção é obrigatória.');
-            trabalho = nova(c2.texto, author.nome, 'correção obrigatória (decisão do usuário)');
-            log({ k: 'info', ai: author.nome, msg: 'Corrigiu por decisão sua', raw: trabalho });
-          }
-          st.estado = 'divergência decidida por você';
-          i = revs.length;
-        }
-        continue;
-      }
-
-      // Todos os erros aceitos e corrigidos
-      if (S.confirmar && st.rodadas < maxR) continue; // a mesma revisora confere
-      st.estado = S.confirmar ? 'limite de rodadas (última correção não conferida)' : 'corrigido (sem reconferência)';
-      log({ k: 'warn', ai: r.nome, msg: S.confirmar ? 'Limite de rodadas atingido; segue para a próxima' : 'Correção aceita; segue para a próxima' });
-      i++;
+      return { erros: p.erros, raw: a.raw, observacao: a.data.observacao };
     }
 
-    i = revs.length; prog('fim', '');
+    /* ----- uma revisora, do parecer até a conclusão ----- */
+    async function revisar(idx){
+      var r = revs[idx], st = status[idx], rodadas = 0;
+      while (true) {
+        prog(ciclo > 1 ? 'conferindo' : 'revisando', r.nome);
+        var rev;
+        try { rev = await pedirParecer(r, idx + 1); }
+        catch (e) {
+          if (e.fatal) throw e;
+          st.estado = st.revisou ? 'não conferiu a versão final' : 'pulada'; st.motivo = e.message;
+          log({ k: 'warn', ai: r.nome, msg: (st.revisou ? 'Não conferiu a versão final: ' : 'Pulada: ') + e.message });
+          return;
+        }
+        st.revisou = true; st.rodadas++; rodadas++;
+        var erros = rev.erros;
+        if (!erros.length) {
+          st.viu = ver;
+          st.estado = ciclo > 1 ? 'aprovou a versão final' : st.corrigido ? 'aprovou após correção' : 'aprovou';
+          log({ k: 'ok', ai: r.nome, msg: (ciclo > 1 ? 'Aprovou a versão final' : 'Aprovou') + (rev.observacao ? ': ' + rev.observacao : ''), raw: rev.raw });
+          return;
+        }
+        st.apontou += erros.length;
+        log({ k: 'bad', ai: r.nome, msg: 'Apontou ' + erros.length + ' erro(s)', raw: fmtErros(erros) });
+
+        // A autora responde a cada erro
+        var resp;
+        prog('respondendo', author.nome);
+        try {
+          resp = await ask(author, autorSys, P.responder, Object.assign({}, comuns, { trabalho: trabalho, revisora: r.nome, erros: fmtErros(erros) }), true);
+        } catch (e) { if (e.fatal) throw e; throw fatal('A autora não conseguiu responder: ' + e.message); }
+        var rs = Array.isArray(resp.data.respostas) ? resp.data.respostas : [];
+        var aceitos = [], contestados = [];
+        erros.forEach(function(e, k){
+          var x = rs.find(function(y){ return Number(y && y.erro) === k + 1; });
+          if (x && x.concorda === false) contestados.push(Object.assign({}, e, { justificativa: x.justificativa || '' }));
+          else aceitos.push(e);
+        });
+
+        st.confirmados += aceitos.length;
+        if (aceitos.length) {
+          var texto = null, nv = resp.data.versao_corrigida;
+          if (nv != null && nv !== '') { try { texto = aplicar(nv, aceitos); } catch (e) { log({ k: 'warn', ai: 'Conferência', msg: 'Correção recusada: ' + e.message + '. Pedindo de novo' }); } }
+          if (texto == null) texto = (await corrigir(aceitos, 'Você concordou com estes erros apontados por ' + r.nome + '. Corrija-os.')).texto;
+          nova(texto, author.nome, 'aceitou erro(s) de ' + r.nome);
+          st.corrigido = true;
+          log({ k: 'info', ai: author.nome, msg: 'Concordou com ' + aceitos.length + ' erro(s) e corrigiu', raw: trabalho });
+        }
+
+        if (contestados.length) { await julgar(idx, contestados); return; }
+
+        // Todos os erros aceitos e corrigidos
+        if (S.confirmar && rodadas < maxR) continue; // a mesma revisora confere
+        st.estado = S.confirmar ? 'limite de rodadas (última correção não conferida)' : 'corrigido (sem reconferência)';
+        log({ k: 'warn', ai: r.nome, msg: S.confirmar ? 'Limite de rodadas atingido; segue para a próxima' : 'Correção aceita; segue para a próxima' });
+        return;
+      }
+    }
+
+    async function julgar(idx, contestados){
+      var r = revs[idx], st = status[idx];
+      log({ k: 'warn', ai: author.nome, msg: 'Contestou ' + contestados.length + ' erro(s)', raw: fmtErros(contestados) });
+      for (var j = idx + 1; j < revs.length; j++) {
+        if (status[j].estado === 'pulada') continue;
+        var jr;
+        try {
+          prog('julgando', revs[j].nome);
+          jr = await ask(revs[j], P.revSys, P.julgar, Object.assign({}, comuns, { trabalho: trabalho, revisora: r.nome, contestacoes: fmtErros(contestados) }), true);
+        } catch (e) {
+          if (e.fatal) throw e;
+          if (!status[j].revisou) { status[j].estado = 'pulada'; status[j].motivo = e.message; }
+          log({ k: 'warn', ai: revs[j].nome, msg: 'Não conseguiu julgar: ' + e.message });
+          continue;
+        }
+        var ds = Array.isArray(jr.data.decisoes) ? jr.data.decisoes : [];
+        var procedem = contestados.filter(function(c, k){
+          var d = ds.find(function(y){ return Number(y && y.erro) === k + 1; });
+          return !d || d.procede !== false;
+        });
+        log({ k: procedem.length ? 'bad' : 'ok', ai: revs[j].nome, msg: 'Julgou: ' + procedem.length + ' de ' + contestados.length + ' erro(s) procede(m)', raw: jr.raw });
+        st.confirmados += procedem.length;
+        if (procedem.length) {
+          var c1 = await corrigir(procedem, 'A IA ' + revs[j].nome + ' julgou que estes erros PROCEDEM. A correção é obrigatória: você não pode contestá-los de novo.');
+          nova(c1.texto, author.nome, 'correção obrigatória (juíza: ' + revs[j].nome + ')');
+          log({ k: 'info', ai: author.nome, msg: 'Corrigiu por obrigação' + (c1.resumo ? ': ' + c1.resumo : ''), raw: trabalho });
+        }
+        st.estado = 'divergência julgada por ' + revs[j].nome;
+        return;
+      }
+      log({ k: 'warn', ai: 'Você', msg: 'Sem IA para julgar: decisão sua' });
+      prog('decidindo', 'Você');
+      var escolhidos = await o.decide({ contestados: contestados, trabalho: trabalho, revisora: r.nome });
+      st.confirmados += (escolhidos || []).length;
+      if (escolhidos && escolhidos.length) {
+        var c2 = await corrigir(escolhidos, 'O usuário julgou que estes erros PROCEDEM. A correção é obrigatória.');
+        nova(c2.texto, author.nome, 'correção obrigatória (decisão do usuário)');
+        log({ k: 'info', ai: author.nome, msg: 'Corrigiu por decisão sua', raw: trabalho });
+      }
+      st.estado = 'divergência decidida por você';
+    }
+
+    /* ----- cadeia ----- */
+    for (i = 0; i < revs.length; i++) if (status[i].estado !== 'pulada') await revisar(i);
+
+    if (!status.some(function(x){ return x.revisou; })) {
+      var ult = status.map(function(x){ return x.nome + ': ' + x.motivo; }).join('; ');
+      var ex = fatal('Nenhuma revisora conseguiu revisar, então nada foi guardado no Acervo. ' + ult);
+      ex.parcial = { trabalho: trabalho, status: status };
+      throw ex;
+    }
+
+    // Quem aprovou uma versão antiga confere a versão final
+    var velha = function(x){ return /aprovou/.test(x.estado) && x.viu !== ver; };
+    for (ciclo = 2; ciclo <= maxCiclos && status.some(velha); ciclo++) {
+      log({ k: 'info', ai: 'Sistema', msg: 'O texto mudou depois de algumas aprovações. Conferindo a versão final com: ' + status.filter(velha).map(function(x){ return x.nome; }).join(', ') });
+      for (i = 0; i < revs.length; i++) if (velha(status[i])) await revisar(i);
+    }
+    status.filter(velha).forEach(function(x){ x.estado = 'não conferiu a versão final'; });
+
+    prog('fim', '');
     log({ k: 'ok', ai: 'Sistema', msg: 'Cadeia concluída' });
     return { trabalho: trabalho, status: status, versoes: versoes };
   }
@@ -597,6 +745,16 @@ async function callAPI(ai, sys, user){
   try { return await callAPI2(ai, sys, user); }
   catch(e){ if (sobrecarga(e)) pausar(ai, e); throw e; }
 }
+// Modelos gratuitos para onde o app pode trocar sozinho. Conta paga nunca troca sem você escolher.
+function gratisDe(ai, ids){
+  const u = ai.url || '', m = String(ai.modelo || '');
+  if (ai.tipo === 'gemini') return /pro/i.test(m) ? [] : ids.filter(id => /flash|gemma/i.test(id));
+  if (ai.tipo !== 'openai') return [];
+  if (/openrouter\.ai/.test(u)) return !m || /:free$|^openrouter\/free$/.test(m) ? ids : [];
+  if (/requesty|kilo/.test(u)) return !m || /free/i.test(m) ? ids.filter(id => /free/i.test(id)) : [];
+  if (/groq\.com/.test(u) || ai.semChave) return ids;
+  return [];
+}
 async function callAPI2(ai, sys, user){
   const alvo = reserva[ai.id] ? Object.assign({}, ai, {modelo: reserva[ai.id]}) : ai;
   try { return await tentar(alvo, sys, user); }
@@ -605,7 +763,7 @@ async function callAPI2(ai, sys, user){
     let ids = [];
     try { ids = await listModels(ai); } catch(x){ throw e; }
     const usados = [ai.modelo, reserva[ai.id]];
-    const outros = ids.filter(id => !usados.includes(id));
+    const outros = gratisDe(ai, ids).filter(id => !usados.includes(id));
     const alt = melhorModelo(ai, outros);
     if (!alt) throw e;
     if (avisar) avisar({k:'warn', ai: ai.nome, msg: 'O modelo ' + alvo.modelo + ' não respondeu. Usando ' + alt + ' no lugar'});
@@ -931,7 +1089,8 @@ $('listaIAs').addEventListener('click', async e => {
       try { r = await callAPI(a, 'Responda apenas com a palavra OK.', 'Teste'); }
       catch(err) {
         if (!modeloInvalido(err)) throw err;
-        const ids = await listModels(a); const melhor = melhorModelo(a, ids);
+        const todos = await listModels(a), melhor = melhorModelo(a, gratisDe(a, todos));
+        if (!melhor && todos.length) { mostrarLista(todos); throw new Error('O modelo ' + a.modelo + ' não existe mais. Escolha outro na lista acima (o app não troca sozinho em conta que pode cobrar).'); }
         if (!melhor || melhor === a.modelo) throw err;
         msg('O modelo ' + a.modelo + ' não existe mais. Tentando ' + melhor + '...');
         a.modelo = melhor; trocou = melhor; box.querySelector('[data-f=modelo]').value = melhor; salvarIAs();
@@ -999,6 +1158,7 @@ function salvarAcervo(){
   try { localStorage.setItem('rc_acervo', JSON.stringify(acervo)); return true; }
   catch(e){ return false; }
 }
+const diaLocal = (d = new Date()) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 const norm1 = t => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
 function guardarNoAcervo(out, vars, revisoras){
   const qs = questoesDe(out.trabalho); if (!qs) return 0;
@@ -1011,7 +1171,7 @@ function guardarNoAcervo(out, vars, revisoras){
     if (!q || !q.enunciado || ja.has(norm1(q.enunciado))) return;
     n++;
     acervo.push({
-      id: 'rc-' + hoje.toISOString().slice(0, 10).replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 7),
+      id: 'rc-' + diaLocal(hoje).replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 7),
       banca: bancaDe(vars), cargo: vars.cargo || '', assunto: (vars.assunto || '').trim() || q.topico_edital || 'Sem assunto',
       topico: q.topico_edital || '', nivel: vars.nivel || '', formato: vars.tipo || '',
       enunciado: q.enunciado, alternativas: q.alternativas || {}, gabarito: q.gabarito, comentario: q.comentario || '', fundamento: q.fundamento || '',
@@ -1060,7 +1220,7 @@ async function baixarMD(banca){
   const lista = (($('verExp').checked ? acervo : pendentes())).filter(q => q.banca === banca);
   if (!lista.length) return;
   const md = gerarMD(banca, lista);
-  const nome = 'questoes-' + banca.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + new Date().toISOString().slice(0, 10) + '.md';
+  const nome = 'questoes-' + banca.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + diaLocal() + '.md';
   const arq = new Blob([md], {type: 'text/markdown'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(arq); a.download = nome; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
@@ -1152,7 +1312,7 @@ function renderFila(){
     <div class="prog" style="position:static;border:0;padding:6px 0"><div class="bar"><div class="fill" style="width:${J.length ? ok.length / J.length * 100 : 0}%;${filaRodando ? '' : 'animation:none;background-image:none'}"></div></div>
     <div class="mut">${filaEspera ? esc(filaEspera) : filaRodando ? 'Rodando: acompanhe os detalhes na aba Execução' : pend.length ? (fila.motivo ? esc(fila.motivo) : 'Fila pausada') : 'Fila concluída'}${pend.length ? ' · restam cerca de ' + fmtTempo(pend.length * (taxaSeg() * (pend[0].qtd || 5) * Math.max(2, ias.filter(a => a.ativo).length) + (+$('filaPausa').value || 0))) : ''}</div></div>` : '';
   const ic = {pendente:'○', rodando:'▶', ok:'✓', erro:'!'};
-  $('filaLista').innerHTML = J.map(j => `<li class="${j.status}"><span class="ic">${ic[j.status]}</span><span><b>${esc(j.assunto)}</b>${j.tema !== j.assunto ? ' › ' + esc(j.tema.replace(j.assunto + ': ', '')) : ''} · ${esc(j.nivel)}<br><span class="mut">${j.status === 'ok' ? (j.n || 0) + ' questões guardadas' : j.status === 'erro' ? (j.tentativas >= 3 ? 'Falhou 3 vezes: ' : 'Falhou, vai tentar de novo: ') + esc(j.erro || '') : j.status === 'rodando' ? 'Em andamento' : 'Aguardando'}</span></span></li>`).join('');
+  $('filaLista').innerHTML = J.map(j => `<li class="${j.status}"><span class="ic">${ic[j.status]}</span><span><b>${esc(j.assunto)}</b>${j.tema !== j.assunto ? ' › ' + esc(j.tema.replace(j.assunto + ': ', '')) : ''} · ${esc(j.nivel)}<br><span class="mut">${j.status === 'ok' ? (j.n ? j.n + ' questões guardadas' : 'Nenhuma guardada: já existiam no Acervo') : j.status === 'erro' ? (j.tentativas >= 3 ? 'Falhou 3 vezes: ' : 'Falhou, vai tentar de novo: ') + esc(j.erro || '') : j.status === 'rodando' ? 'Em andamento' : 'Aguardando'}</span></span></li>`).join('');
 }
 function esperar(seg, msg){
   return new Promise(ok => {
@@ -1224,7 +1384,7 @@ $('filaLimpar').addEventListener('click', e => {
 ['banca','cargo','tipo','referencia'].forEach(id => $(id).addEventListener('input', resumoFila));
 
 /* ---------- Progresso ---------- */
-const FASES = {criando:'está criando as questões', revisando:'está revisando', respondendo:'está analisando os erros apontados', julgando:'está julgando a divergência', corrigindo:'está corrigindo', decidindo:'precisa decidir: veja a janela aberta', fim:''};
+const FASES = {criando:'está criando as questões', revisando:'está revisando', conferindo:'está conferindo a versão final', respondendo:'está analisando os erros apontados', julgando:'está julgando a divergência', corrigindo:'está corrigindo', decidindo:'precisa decidir: veja a janela aberta', fim:''};
 let pEstado = null, pTimer = null, pInicio = 0;
 function tempo(){ const s = Math.floor((Date.now() - pInicio) / 1000); return Math.floor(s / 60) + 'min ' + String(s % 60).padStart(2, '0') + 's'; }
 function progresso(e){
@@ -1280,7 +1440,7 @@ function addLog(e){
 }
 function chips(status){
   $('chips').innerHTML = status.map(s => {
-    const c = /aprovou/.test(s.estado) ? 'ok' : /pulada|limite|sem/.test(s.estado) ? 'warn' : /divergência/.test(s.estado) ? 'bad' : '';
+    const c = /aprovou/.test(s.estado) ? 'ok' : /pulada|limite|sem|não conferiu/.test(s.estado) ? 'warn' : /divergência/.test(s.estado) ? 'bad' : '';
     return `<span class="chip ${c}">${esc(s.nome)}: ${esc(s.estado)}</span>`;
   }).join('');
 }
@@ -1300,7 +1460,7 @@ async function iniciar(job){
   if (job) Object.assign(vars, {tema: job.tema, quantidade: job.qtd, nivel: job.nivel});
   if (!job && modo === 'questoes' && !vars.tema) { $('tema').focus(); return {ok:false}; }
   if (!job && modo === 'livre' && !vars.pedido) { $('pedido').focus(); return {ok:false}; }
-  let guardadas = 0;
+  let guardadas = 0, naoGuardou = '';
 
   rodando = true; parar = false;
   let lock = null; try { lock = await navigator.wakeLock.request('screen'); } catch(e){}
@@ -1339,17 +1499,19 @@ async function iniciar(job){
         addLog({k:'info', ai:'Acervo', msg: n + ' questão(ões) guardada(s). ' + bc + ' agora tem ' + pend + ' nova(s) no acervo.'});
         if (avisoMeta().length) document.querySelector('nav [data-t=acervo]').innerHTML = 'Acervo<span class="ponto"></span>';
         avisoMeta().forEach(m => addLog({k:'ok', ai:'Acervo', msg: 'Meta atingida: ' + m.banca + ' tem ' + m.n + ' questões. Abra a aba Acervo para baixar o arquivo .md'}));
-      } catch(err){ addLog({k:'bad', ai:'Acervo', msg: err.message}); }
+      } catch(err){ addLog({k:'bad', ai:'Acervo', msg: err.message}); naoGuardou = err.message; }
     }
     if (!job) setTimeout(() => $('res').scrollIntoView({behavior:'smooth', block:'start'}), 400);
     progFim(true, 'Concluído: ' + aprov + ' de ' + out.status.length + ' revisora(s) aprovaram. Resultado logo abaixo');
     store.set('ultimo', {trabalho: out.trabalho, status: out.status, modo, quando: new Date().toLocaleString('pt-BR')});
+    if (naoGuardou) return {ok:false, erro: naoGuardou, fatal: true};
     return {ok:true, n: guardadas};
   } catch(e) {
     addLog({k:'bad', ai:'Sistema', msg: e.message});
     if (/503|high demand|overloaded|429|cota/i.test(e.message)) addLog({k:'info', ai:'Dica', msg:'A autora está sobrecarregada ou sem cota agora. Espere alguns minutos e tente de novo, ou, na aba IAs, suba outra IA para o primeiro lugar.'});
     $('execTitulo').textContent = 'Parou: ' + e.message;
     progFim(false, 'Parou: veja o motivo no histórico');
+    if (e.parcial) { chips(e.parcial.status); renderResultado(e.parcial, modo); $('res').querySelector('h2').textContent = 'Sem revisão: não foi para o Acervo'; }
     return {ok:false, erro: e.message};
   } finally {
     rodando = false; $('btnRun').disabled = false; $('btnStop').hidden = true;
