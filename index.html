@@ -99,6 +99,8 @@ main section.on{display:block}
     <textarea id="tema" placeholder="Ex.: Lei 7.990/2001 (Estatuto dos Policiais Militares da Bahia): deveres, transgressões disciplinares..."></textarea>
     <label for="referencia">Material de referência (opcional)</label>
     <textarea id="referencia" placeholder="Cole aqui artigos da lei, trechos de apostila ou súmulas. Quanto mais fonte, menos a IA inventa."></textarea>
+    <p class="mut" style="margin:4px 0 0">Obrigatório em tema de lei: a questão só roda com os artigos aqui, e o fundamento tem de citar um deles.</p>
+    <div class="row" style="margin-top:8px"><button type="button" id="usarLei">Inserir Estatuto da PM-BA (arts. 37 a 57)</button><span class="mut" id="leiSt" role="status"></span></div>
   </div>
 
   <div id="f-livre" hidden>
@@ -423,6 +425,23 @@ var Engine = (function(){
     if (m.length >= 2 && !ABSOLUTA.test(c)) d.push('Estas erradas se entregam por palavra absoluta: ' + m.map(function(x){ return x[0] + ' ("' + x[1] + '")'; }).join(', ') + '. Reescreva cada uma com um erro de conteúdo, sem palavra desse tipo.');
     return d;
   }
+  /* ----- lei: o artigo citado tem de existir no material ----- */
+  var ARTIGO = /\bart(?:igo)?s?\.?\s*(\d{1,4}(?:\.\d{3})?)/gi;
+  function artigos(t){ var r = [], m; ARTIGO.lastIndex = 0; while ((m = ARTIGO.exec(String(t || '')))) { var n = m[1].replace('.', ''); if (r.indexOf(n) < 0) r.push(n); } return r; }
+  function semArtigo(q, ref){
+    var c = artigos(q.fundamento), tem = artigos(ref);
+    if (!c.length) return 'O fundamento não cita o número do artigo. Escreva a norma e o artigo do material que sustenta o gabarito.';
+    var fora = c.filter(function(n){ return tem.indexOf(n) < 0; });
+    return fora.length ? 'O fundamento cita o art. ' + fora.join(', ') + ', que não está no material de referência. Use só artigo do material.' : '';
+  }
+  // Assunto que depende do texto de uma norma
+  function ehLei(t){ return /\bleis?\b(?!\s+(?:de|da|do|dos|das)\s+(?:newton|ohm|mendel|senos|cossenos|oferta|hooke|kepler|coulomb|gravita|lavoisier|morgan))|\bestatutos?\b|constitui[cç][aã]o\s+(?:federal|estadual|da rep)|direito\s+(?:constitucional|penal|administrativo|processual)|c[oó]digo\s+(?:penal|civil|de\s+(?:processo|tr[aâ]nsito|defesa))|\bdecretos?\b|legisla[cç][aã]o|\bcrimes?\s+contra\b/i.test(String(t || '')); }
+  // Devolve o motivo que impede uma questão de lei de rodar, ou ''
+  function faltaLei(tema, ref){
+    if (!artigos(ref).length) return 'Este tema é de lei e falta o texto dela em Material de referência. Cole os artigos na aba Tarefa.';
+    var ns = (String(tema || '').match(/\b\d{1,2}\.\d{3}\b/g) || []).filter(function(n){ return String(ref).replace(/\./g, '').indexOf(n.replace('.', '')) < 0; });
+    return ns.length ? 'O tema cita a Lei ' + ns.join(', ') + ', mas o Material de referência é de outra norma.' : '';
+  }
   var num = function(v){ var m = String(v == null ? '' : v).match(/\d+/); return m ? Number(m[0]) : null; };
   // Lê o parecer da revisora. Só é aprovação quando ela aprova de forma explícita.
   function lerParecer(d){
@@ -443,7 +462,8 @@ var Engine = (function(){
     var modo = o.modo, ehQ = modo === 'questoes';
     var S = o.settings || {};
     var maxR = Math.max(1, S.maxRodadas || 2), maxPassos = S.maxPassos || 120, maxCiclos = 3;
-    var status = revs.map(function(r){ return { id: r.id, nome: r.nome, estado: 'pendente', rodadas: 0, corrigido: false, apontou: 0, confirmados: 0, revisou: false, v: {}, cega: {}, vencida: {} }; });
+    var status = revs.map(function(r){ return { id: r.id, nome: r.nome, estado: 'pendente', rodadas: 0, corrigido: false, apontou: 0, confirmados: 0, revisou: false, v: {}, cega: {}, vencida: {}, aberto: {} }; });
+    var novoStatus = function(r){ return { id: r.id, nome: r.nome, estado: 'pendente', rodadas: 0, corrigido: false, apontou: 0, confirmados: 0, revisou: false, v: {}, cega: {}, vencida: {}, aberto: {} }; };
     var itens = [], qver = {}; // questões atuais e a versão de cada uma
     var versoes = [], ver = 0, trabalho = '';
     var passos = 0, i = 0, ciclo = 1;
@@ -481,6 +501,13 @@ var Engine = (function(){
     var ref = String(V.referencia || '').trim();
     if (ehQ && ref && ref !== '(nenhum)' && !/\{referencia\}/.test(P.criterios + P.revisar)) crit += '\n\nMATERIAL DE REFERÊNCIA (fonte principal para conferir o conteúdo; se ele contrariar a sua memória, vale o material):\n{referencia}';
     var autorSys = P.autorSys;
+    var lei = ehQ && !!o.lei;
+    if (lei) {
+      autorSys += '\n\nQUESTÃO DE LEI: use SOMENTE o material de referência.\n- Em "fundamento", escreva a norma e o artigo com número (e inciso, se houver) que sustentam o gabarito. O artigo tem de estar no material.\n- Cada errada contraria um trecho do material: troque prazo, competência, condição, exceção ou consequência. Nunca use como errada um item que a lei também prevê na mesma lista.\n- Não crie classificação, prazo, direito ou pena que o material não traga.\n- No comentário, diga em que artigo cada errada falha, quando houver.';
+      crit += '\n\nQUESTÃO DE LEI: confira cada alternativa no material de referência. É erro: gabarito sem apoio no artigo citado; artigo que não trata do ponto; classificação, prazo ou direito que não está no material; alternativa errada que a lei também prevê.';
+      if (!/\{referencia\}/.test(P.gerar)) P = Object.assign({}, P, { gerar: P.gerar + '\n\nMATERIAL DE REFERÊNCIA:\n{referencia}' });
+    }
+    var daLei = function(q){ return lei ? semArtigo(q, ref) : ''; };
     if (ehQ) V.gabaritos = sortear(Math.max(1, Number(V.quantidade) || 5), V.tipo);
     var comuns = { criterios: fill(crit, V), formato_corrigido: P.formato };
 
@@ -639,13 +666,13 @@ var Engine = (function(){
     /* ----- uma revisora, do parecer até a conclusão, questão por questão ----- */
     async function revisar(idx, pend){
       var r = revs[idx], st = status[idx], rodadas = 0;
-      var marcar = function(ns, v){ ns.forEach(function(n){ st.v[n] = Object.assign({ ver: qver[n] }, v); }); };
+      var marcar = function(ns, v){ ns.forEach(function(n){ if (v.ok) st.aberto[n] = false; st.v[n] = Object.assign({ ver: qver[n] }, v); }); };
       while (pend.length) {
         var rev;
         try { rev = await pedirParecer(r, st, idx + 1, pend); }
         catch (e) {
           if (e.fatal) throw e;
-          marcar(pend, { ok: false, motivo: st.revisou ? 'não conferiu a versão final' : 'pulada' }); st.motivo = e.message;
+          pend.forEach(function(n){ marcar([n], { ok: false, ausente: !st.aberto[n], motivo: st.aberto[n] ? 'apontou erro e não conferiu a correção' : st.revisou ? 'não conferiu a versão final' : 'pulada' }); }); st.motivo = e.message;
           if (!st.revisou) st.pulada = true;
           log({ k: 'warn', ai: r.nome, msg: (st.revisou ? 'Não conferiu a versão final' + rotulo(pend) + ': ' : 'Pulada: ') + e.message });
           return;
@@ -657,7 +684,7 @@ var Engine = (function(){
           log({ k: 'ok', ai: r.nome, msg: (ciclo > 1 ? 'Aprovou a versão final' : 'Aprovou') + rotulo(pend) + (rev.observacao ? ': ' + rev.observacao : ''), raw: rev.raw });
           return;
         }
-        st.apontou += erros.length;
+        st.apontou += erros.length; citadas.forEach(function(n){ st.aberto[n] = true; });
         log({ k: 'bad', ai: r.nome, msg: 'Apontou ' + erros.length + ' erro(s)' + rotulo(citadas), raw: fmtErros(erros) });
 
         // A autora responde a cada erro
@@ -740,23 +767,29 @@ var Engine = (function(){
 
     /* ----- pistas: medidas pelo app, corrigidas pela autora antes da revisão ----- */
     if (ehQ && author.tipo !== 'manual') for (var pt = 1; pt <= 3; pt++) {
-      var lp = []; itens.forEach(function(q){ pistas(q).forEach(function(x){ lp.push({ questao: q.numero, qs: [q.numero], criterio: 'Pista', problema: x }); }); });
-      if (!lp.length) { if (pt > 1) log({ k: 'ok', ai: 'Conferência', msg: 'Pistas eliminadas' }); break; }
-      log({ k: 'warn', ai: 'Conferência', msg: (pt > 2 ? 'Ainda há pista' : 'Pista que entrega a resposta') + rotulo(juntar(lp)) + (pt > 2 ? '; segue assim para a revisão' : '; a autora vai reescrever'), raw: fmtErros(lp) });
+      var temLei = false;
+      var lp = []; itens.forEach(function(q){ pistas(q).forEach(function(x){ lp.push({ questao: q.numero, qs: [q.numero], criterio: 'Pista', problema: x }); }); var dl = daLei(q); if (dl) { temLei = true; lp.push({ questao: q.numero, qs: [q.numero], criterio: 'Fundamento legal', problema: dl }); } });
+      if (!lp.length) { if (pt > 1) log({ k: 'ok', ai: 'Conferência', msg: 'Pistas e fundamentos corrigidos' }); break; }
+      log({ k: 'warn', ai: 'Conferência', msg: (pt > 2 ? 'Ainda há problema' : temLei ? 'Pista ou artigo de lei a corrigir' : 'Pista que entrega a resposta') + rotulo(juntar(lp)) + (pt > 2 ? '; segue assim para a revisão' : '; a autora vai reescrever'), raw: fmtErros(lp) });
       if (pt > 2) break;
       try {
-        var cp = await corrigir(lp, 'Suas questões têm pistas que entregam a resposta a quem não estudou. Reescreva só as alternativas indicadas: mantenha o enunciado, a letra do gabarito e uma única alternativa correta.');
-        nova(cp.itens, author.nome, 'retirou pistas');
+        var cp = await corrigir(lp, 'O app conferiu suas questões e achou os problemas abaixo. Se for pista, reescreva só as alternativas indicadas. Se for fundamento legal, corrija o fundamento e o comentário pelo material de referência. Mantenha o enunciado, a letra do gabarito e uma única alternativa correta.');
+        nova(cp.itens, author.nome, 'corrigiu a conferência do app');
       } catch (e) {
         if (/interrompida|Limite de \d+ chamadas/.test(e.message)) throw e;
-        log({ k: 'warn', ai: author.nome, msg: 'Não conseguiu retirar as pistas: ' + e.message }); break;
+        log({ k: 'warn', ai: author.nome, msg: 'Não conseguiu corrigir a conferência: ' + e.message }); break;
       }
     }
 
     /* ----- cadeia ----- */
+    var minimo = Math.min(2, revs.length), trocas = 0;
     for (i = 0; i < revs.length; i++) {
-      if (status[i].pulada) todos().forEach(function(n){ status[i].v[n] = { ok: false, motivo: 'pulada' }; });
-      else await revisar(i, todos());
+      await revisar(i, todos());
+      // IA que não respondeu cede o lugar a outra do rodízio
+      if (status[i].pulada && o.substituir && trocas < 4) {
+        var sub = o.substituir(revs[i], [author].concat(revs));
+        if (sub) { trocas++; revs.splice(i + 1, 0, sub); status.splice(i + 1, 0, novoStatus(sub)); log({ k: 'info', ai: 'Rodízio', msg: sub.nome + ' entra no lugar de ' + revs[i].nome }); }
+      }
     }
 
     if (!status.some(function(x){ return x.revisou; })) {
@@ -773,7 +806,7 @@ var Engine = (function(){
       log({ k: 'info', ai: 'Sistema', msg: 'O texto mudou depois de algumas aprovações. Vão conferir a versão final: ' + status.filter(function(x){ return velhas(x).length; }).map(function(x){ return x.nome + rotulo(velhas(x)); }).join(', ') });
       for (i = 0; i < revs.length; i++) { var vv = velhas(status[i]); if (vv.length) await revisar(i, vv); }
     }
-    status.forEach(function(x){ velhas(x).forEach(function(n){ x.v[n] = { ok: false, motivo: 'não conferiu a versão final' }; }); });
+    status.forEach(function(x){ velhas(x).forEach(function(n){ x.v[n] = { ok: false, ausente: true, motivo: 'não conferiu a versão final' }; }); });
 
     // Resumo por revisora e por questão
     var N = itens.length;
@@ -782,12 +815,16 @@ var Engine = (function(){
       x.estado = x.pulada ? 'pulada' : !ruins.length ? (x.corrigido ? 'aprovou após correção' : 'aprovou') : N === 1 ? x.v[ruins[0]].motivo : 'ressalva em ' + ruins.length + ' de ' + N;
     });
     var porQuestao = itens.map(function(q){
-      var n = q.numero, falhas = status.filter(function(x){ return !x.v[n].ok; }), notas = status.filter(function(x){ return x.v[n].nota; });
+      var n = q.numero, faltas = status.filter(function(x){ return !x.v[n].ok; }), notas = status.filter(function(x){ return x.v[n].nota; });
+      var graves = faltas.filter(function(x){ return !x.v[n].ausente; }), sim = status.length - faltas.length;
       var fez = ehQ ? status.filter(function(x){ return acertou(x, n) !== null; }) : [];
+      var diz = function(l){ return l.map(function(x){ return x.nome + ': ' + x.v[n].motivo; }).join('; '); };
+      var semLei = ehQ ? daLei(q) : '', boa = !graves.length && sim >= minimo && !semLei;
       return {
-        numero: n, aprovada: !falhas.length,
-        situacao: falhas.length ? 'Com ressalvas: ' + falhas.map(function(x){ return x.nome + ': ' + x.v[n].motivo; }).join('; ')
-          : notas.length ? 'Aprovada, com divergência julgada: ' + notas.map(function(x){ return x.v[n].nota; }).join('; ') : 'Aprovada por todas as revisoras',
+        numero: n, aprovada: boa,
+        situacao: !boa ? 'Com ressalvas: ' + [semLei, graves.length ? diz(faltas) : sim < minimo ? 'só ' + sim + ' aprovação(ões) da versão final, o mínimo é ' + minimo + (faltas.length ? ' (' + diz(faltas) + ')' : '') : ''].filter(Boolean).join('; ')
+          : notas.length ? 'Aprovada, com divergência julgada: ' + notas.map(function(x){ return x.v[n].nota; }).join('; ')
+          : faltas.length ? 'Aprovada por ' + sim + ' revisoras, sem erro pendente (' + diz(faltas) + ')' : 'Aprovada por todas as revisoras',
         revisoras: status.filter(function(x){ return x.v[n].ok; }).map(function(x){ return x.nome; }),
         cegas: fez.length ? fez.filter(function(x){ return acertou(x, n); }).length + ' de ' + fez.length : ''
       };
@@ -797,7 +834,7 @@ var Engine = (function(){
     log({ k: 'ok', ai: 'Sistema', msg: 'Cadeia concluída' });
     return { trabalho: trabalho, status: status, versoes: versoes, questoes: porQuestao };
   }
-  return { run: run, extractJSON: extractJSON, fill: fill, fmtErros: fmtErros, pistas: pistas };
+  return { ehLei: ehLei, faltaLei: faltaLei, artigos: artigos, run: run, extractJSON: extractJSON, fill: fill, fmtErros: fmtErros, pistas: pistas };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;
 </script>
@@ -1308,6 +1345,12 @@ function escolherGrupo(modoInop){
   }
   return {grupo: [...base, ...inop], sorteios, pausadas: at.some(emPausa)};
 }
+// Reserva para a IA que falhou: ativa, sem pausa, fora da cadeia e, se der, de outro provedor
+const provedor = a => a.tipo === 'gemini' ? 'gemini' : String(a.url || a.tipo).replace(/^https?:\/\//, '').split('/')[0];
+function substituir(falhou, usadas){
+  const c = ias.filter(a => a.ativo && a.tipo !== 'manual' && !semChaveAinda(a) && !emPausa(a) && usoDe(a) !== 'sorteio' && !usadas.some(u => u.id === a.id));
+  return c.find(a => !usadas.some(u => provedor(u) === provedor(a))) || c.find(a => provedor(a) !== provedor(falhou)) || c[0] || null;
+}
 function infoGrupo(){
   const at = ias.filter(a => a.ativo), G = tamGrupo();
   const n = {sempre: 0, rodizio: 0, sorteio: 0}; at.forEach(a => n[usoDe(a)]++);
@@ -1585,7 +1628,7 @@ function renderAcervo(){
   const nOk = base.filter(ehAprovada).length;
   $('abaOk').textContent = 'Aprovadas (' + nOk + ')'; $('abaRes').textContent = 'Com ressalvas (' + (base.length - nOk) + ')';
   $('abaOk').setAttribute('aria-selected', acvAprov); $('abaRes').setAttribute('aria-selected', !acvAprov);
-  $('acvExplica').textContent = acvAprov ? 'Todas as revisoras aprovaram a versão final. Só estas contam para a meta.' : 'Alguma revisora não aprovou ou não conferiu a versão final. Abra a questão, veja o motivo e, se estiver certa, aprove você mesmo.';
+  $('acvExplica').textContent = acvAprov ? 'Pelo menos duas revisoras aprovaram a versão final e não ficou erro pendente. IA pulada não reprova. Só estas contam para a meta.' : 'Ficou erro pendente, faltou artigo de lei ou houve menos de duas aprovações. Abra a questão, veja o motivo e, se estiver certa, aprove você mesmo.';
   const mapa = porBanca(vis), meta = Math.max(1, +$('metaQ').value || 100);
   const metas = avisoMeta();
   $('acvMeta').innerHTML = (acvPergunta ? `<div class="note"><b>Baixei o arquivo ${esc(acvPergunta.nome)}.</b> Analise as questões e suba o arquivo na aba Enviar: as que forem para o banco são marcadas como exportadas sozinhas. Se usar o arquivo em outro lugar, marque aqui.<div class="row"><button class="pri" data-acv="exp">Marcar ${acvPergunta.ids.length} como exportadas</button><button data-acv="naoexp">Ainda não</button></div></div>` : '') +
@@ -1684,7 +1727,7 @@ function renderFila(){
     <div class="prog" style="position:static;border:0;padding:6px 0"><div class="bar"><div class="fill" style="width:${J.length ? ok.length / J.length * 100 : 0}%;${filaRodando ? '' : 'animation:none;background-image:none'}"></div></div>
     <div class="mut">${filaEspera ? esc(filaEspera) : filaRodando ? 'Rodando: acompanhe os detalhes na aba Execução' : pend.length ? (fila.motivo ? esc(fila.motivo) : 'Fila pausada') : 'Fila concluída'}${pend.length ? ' · restam cerca de ' + fmtTempo(pend.length * (taxaSeg() * (pend[0].qtd || 5) * Math.max(2, ias.filter(a => a.ativo).length) + (+$('filaPausa').value || 0))) : ''}</div></div>` : '';
   const ic = {pendente:'○', rodando:'▶', ok:'✓', erro:'!'};
-  $('filaLista').innerHTML = J.map(j => `<li class="${j.status}"><span class="ic">${ic[j.status]}</span><span><b>${esc(j.assunto)}</b>${j.tema !== j.assunto ? ' › ' + esc(j.tema.replace(j.assunto + ': ', '')) : ''} · ${esc(j.nivel)}${j.ids ? ' · reenvio de ' + j.ids.length : ''}<br><span class="mut">${j.status === 'ok' && j.ids ? (j.n || 0) + ' questões atualizadas no Acervo' : j.status === 'ok' ? (j.n ? j.n + ' questões guardadas' : 'Nenhuma guardada: já existiam no Acervo') : j.status === 'erro' ? (j.tentativas >= 3 ? 'Falhou 3 vezes: ' : 'Falhou, vai tentar de novo: ') + esc(j.erro || '') : j.status === 'rodando' ? 'Em andamento' : 'Aguardando'}</span></span></li>`).join('');
+  $('filaLista').innerHTML = J.map(j => `<li class="${j.status}"><span class="ic">${ic[j.status]}</span><span><b>${esc(j.assunto)}</b>${j.tema !== j.assunto ? ' › ' + esc(j.tema.replace(j.assunto + ': ', '')) : ''} · ${esc(j.nivel)}${j.ids ? ' · reenvio de ' + j.ids.length : ''}<br><span class="mut">${j.status === 'ok' && j.ids ? (j.n || 0) + ' questões atualizadas no Acervo' : j.status === 'ok' ? (j.n ? j.n + ' questões guardadas' : 'Nenhuma guardada: já existiam no Acervo') : j.status === 'erro' ? (j.tentativas >= 3 ? (/Material de referência/.test(j.erro || '') ? 'Não rodou: ' : 'Falhou 3 vezes: ') : 'Falhou, vai tentar de novo: ') + esc(j.erro || '') : j.status === 'rodando' ? 'Em andamento' : 'Aguardando'}</span></span></li>`).join('');
 }
 function esperar(seg, msg){
   return new Promise(ok => {
@@ -1711,6 +1754,7 @@ async function rodarFila(){
     const r = await iniciar(j);
     if (r.ok) { j.status = 'ok'; j.n = r.n; j.erro = ''; falhasSeguidas = 0; }
     else if (/interrompida/i.test(r.erro || '')) { j.status = 'pendente'; filaPausar = true; }
+    else if (r.semLei) { j.status = 'erro'; j.erro = r.erro; j.tentativas = 3; salvarFila(); renderFila(); continue; }
     else { j.status = 'erro'; j.erro = r.erro; j.tentativas = (j.tentativas || 0) + 1; falhasSeguidas++; }
     salvarFila(); renderFila();
     if (r.fatal) { fila.motivo = r.erro; salvarFila(); break; }
@@ -1815,6 +1859,12 @@ function mostrarEspera(){
   if (semInternet) $('pFase').textContent = 'Sem internet. Continua sozinho quando ela voltar'; else if (pEstado) progresso(pEstado);
 }
 $('btnRun').addEventListener('click', () => iniciar());
+$('usarLei').addEventListener('click', async () => {
+  if ($('referencia').value.trim() && !$('usarLei').dataset.ok) { $('usarLei').dataset.ok = 1; $('leiSt').textContent = 'Já há material. Toque de novo para substituir.'; return; }
+  delete $('usarLei').dataset.ok;
+  try { const x = await fetch('leis/estatuto-pmba-valores-etica-deveres-disciplina.txt'); if (!x.ok) throw 0; $('referencia').value = await x.text(); salvarForm(); resumoFila(); $('leiSt').textContent = 'Texto inserido: valores, ética, deveres, transgressões e penalidades.'; }
+  catch(e){ $('leiSt').textContent = 'Não consegui carregar o texto. Confira a internet.'; }
+});
 async function decideAuto(info){
   addLog({k:'warn', ai:'Fila', msg: 'Divergência sem juíza: a fila não espera por você. A versão da autora foi mantida e a questão vai para a aba Com ressalvas.'});
   return null;
@@ -1856,6 +1906,13 @@ async function iniciar(job){
   }
   if (!job && modo === 'questoes' && !vars.tema) { $('tema').focus(); return {ok:false}; }
   if (!job && modo === 'livre' && !vars.pedido) { $('pedido').focus(); return {ok:false}; }
+  // Questão de lei só roda com o texto da lei
+  const sobre = [job ? job.assunto : $('assunto').value, vars.tema].join(' '), lei = modo === 'questoes' && Engine.ehLei(sobre);
+  if (lei) {
+    if (vars.referencia === '(nenhum)') vars.referencia = $('referencia').value.trim() || '(nenhum)';
+    const falta = Engine.faltaLei(sobre, vars.referencia);
+    if (falta) { if (!job) { $('estimativa').textContent = falta; aba('tarefa'); $('referencia').focus(); } return {ok:false, erro: falta, semLei: true}; }
+  }
   let guardadas = 0, naoGuardou = '';
 
   rodando = true; parar = false;
@@ -1877,7 +1934,7 @@ async function iniciar(job){
     const out = await Engine.run({
       ais: ativos, modo, vars, inicial, prompts: promptsDe(modo),
       settings: {maxRodadas: +$('maxRodadas').value || 2, confirmar: $('confirmar').checked, cegas: $('cegas').checked},
-      call: callAPI, manual, decide: job ? decideAuto : decide, log: addLog, progress: progresso, shouldStop: () => parar
+      call: callAPI, lei, substituir, manual, decide: job ? decideAuto : decide, log: addLog, progress: progresso, shouldStop: () => parar
     });
     chips(out.status);
     atualizarPlacar(out.status); renderIAs();
