@@ -48,6 +48,7 @@ nav button[aria-selected=true]{background:var(--bg);color:var(--ink);opacity:1;f
       <button role="tab" data-t="exec">Execução</button>
       <button role="tab" data-t="fila">Fila</button>
       <button role="tab" data-t="acervo">Acervo</button>
+      <button role="tab" data-t="enviar">Enviar</button>
       <button role="tab" data-t="prompts">Prompts</button>
     </nav>
   </div>
@@ -262,7 +263,7 @@ Direito Penal | Crimes contra a administração pública"></textarea>
 
 <section id="acervo">
   <h2>Acervo de questões</h2>
-  <p class="mut">Toda cadeia concluída guarda as questões aqui, neste aparelho, separadas por banca e assunto. Quando chegar na meta, baixe o arquivo .md e suba no banco de questões.</p>
+  <p class="mut">Toda cadeia concluída guarda as questões aqui, neste aparelho, separadas por banca e assunto. Quando chegar na meta, baixe o arquivo .md, analise e suba na aba <b>Enviar</b>, que grava as aprovadas no banco de questões.</p>
   <div class="grid2">
     <div><label for="metaQ">Avisar quando uma banca juntar</label><input id="metaQ" type="number" min="1" value="100"></div>
     <div><label class="chk" style="margin-top:40px"><input type="checkbox" id="verExp"> Mostrar também as já exportadas</label></div>
@@ -275,6 +276,35 @@ Direito Penal | Crimes contra a administração pública"></textarea>
   <div id="acvMeta"></div>
   <div class="bancas" id="acvBancas"></div>
   <div id="acvLista"></div>
+</section>
+
+<style>
+#enviar .card{border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0;background:var(--bg)}
+#enviar .card.s{border-color:var(--ok);border-width:2px}#enviar .card.n{opacity:.6}
+#enviar .cab{display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+#enviar .av{font-size:14px;font-weight:600;margin:4px 0}.av.e{color:var(--bad)}.av.w{color:var(--warn)}
+#enviar .tx{white-space:pre-line;margin:8px 0}#enviar .alt{white-space:pre-line;padding:4px 8px;border-radius:6px}
+#enviar .alt.g{background:light-dark(#e3f4ea,#163322);font-weight:600}
+#enviar .cm{white-space:pre-line;font-size:15px;border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+#enviar .lk{border:0;background:none;color:var(--acc2);text-decoration:underline;padding:4px 6px}
+#enviar button:disabled{opacity:.45;cursor:not-allowed}
+#enviar .resumo{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 0}
+#enviar .st{font-size:14px;font-weight:600;color:var(--mut)}.st.ok{color:var(--ok)!important}.st.err{color:var(--bad)!important}
+#enviar .arq{display:inline-flex;align-items:center;margin:0;font-size:16px;background:var(--acc);color:#fff;border-radius:8px;padding:10px 14px;min-height:44px;cursor:pointer}
+#enviar .arq:focus-within{outline:3px solid var(--acc2);outline-offset:1px}#enviar .arq input{position:absolute;width:1px;height:1px;opacity:0;padding:0}
+</style>
+<section id="enviar">
+  <h2>Enviar ao banco de questões</h2>
+  <p class="mut">Suba o arquivo .md que você já analisou, aprove questão por questão e envie. Só as aprovadas por você vão para o Supabase. Esta aba não usa IA.</p>
+  <div id="envConta"></div>
+  <div id="envCorpo" hidden>
+    <div id="envTrilha"></div>
+    <div class="row"><label class="arq">Escolher arquivo .md<input type="file" id="envFile" multiple></label><span class="st" id="envSt" role="status"></span></div>
+    <details style="margin-top:10px"><summary class="mut" style="cursor:pointer">Colar o texto em vez de escolher o arquivo</summary><label for="envTxt">Texto do arquivo</label><textarea id="envTxt"></textarea><div class="row" style="margin-top:8px"><button id="envLer">Ler texto</button></div></details>
+    <div class="resumo" id="envRes" hidden></div>
+    <div id="envFeito"></div>
+    <div id="envLista"></div>
+  </div>
 </section>
 
 <section id="prompts">
@@ -1194,6 +1224,7 @@ function aba(t){
   document.querySelectorAll('main section').forEach(s => s.classList.toggle('on', s.id === t));
   if (t === 'prompts') renderPrompts();
   if (t === 'acervo') renderAcervo();
+  if (t === 'enviar') abrirEnvio();
   if (t === 'fila') renderFila();
   if (t === 'ias') { renderIAs(); infoGrupo(); }
 }
@@ -1557,7 +1588,7 @@ function renderAcervo(){
   $('acvExplica').textContent = acvAprov ? 'Todas as revisoras aprovaram a versão final. Só estas contam para a meta.' : 'Alguma revisora não aprovou ou não conferiu a versão final. Abra a questão, veja o motivo e, se estiver certa, aprove você mesmo.';
   const mapa = porBanca(vis), meta = Math.max(1, +$('metaQ').value || 100);
   const metas = avisoMeta();
-  $('acvMeta').innerHTML = (acvPergunta ? `<div class="note"><b>Baixei o arquivo ${esc(acvPergunta.nome)}.</b> Depois de subir as questões no banco, marque como exportadas para elas não entrarem no próximo arquivo.<div class="row"><button class="pri" data-acv="exp">Marcar ${acvPergunta.ids.length} como exportadas</button><button data-acv="naoexp">Ainda não</button></div></div>` : '') +
+  $('acvMeta').innerHTML = (acvPergunta ? `<div class="note"><b>Baixei o arquivo ${esc(acvPergunta.nome)}.</b> Analise as questões e suba o arquivo na aba Enviar: as que forem para o banco são marcadas como exportadas sozinhas. Se usar o arquivo em outro lugar, marque aqui.<div class="row"><button class="pri" data-acv="exp">Marcar ${acvPergunta.ids.length} como exportadas</button><button data-acv="naoexp">Ainda não</button></div></div>` : '') +
     (acvAprov ? metas : []).map(m => `<div class="meta"><b>Meta atingida: ${esc(m.banca)} tem ${m.n} questões novas.</b><br>Está na hora de baixar o arquivo e subir no banco.<br><button data-acv="md" data-b="${esc(m.banca)}">Baixar arquivo .md de ${esc(m.banca)}</button></div>`).join('');
   const bancas = Object.keys(mapa).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   $('acvBancas').innerHTML = bancas.length ? bancas.map(b => {
@@ -1928,6 +1959,240 @@ addEventListener('beforeunload', e => { if (rodando || filaRodando) { e.preventD
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if (avisoMeta().length) document.querySelector('nav [data-t=acervo]').innerHTML = 'Acervo<span class="ponto"></span>';
 if (parouNoMeio) setTimeout(() => aba('fila'), 0);
+/* ---------- Enviar ao banco (sem IA) ---------- */
+var abrirEnvio;
+{
+const L=["A","B","C","D","E"];
+const semAc=s=>String(s||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+const chave=s=>semAc(s).replace(/<[^>]+>/g,"").replace(/^[0-9.\s]+/,"").replace(/[^a-z0-9]+/g," ").trim();
+const mdTxt=s=>String(s||"").replace(/\*\*\*?([^*\n]+?)\*?\*\*/g,"<u>$1</u>").replace(/__([^_\n]+?)__/g,"<u>$1</u>").replace(/(^|[\s(“"])\*([^*\s][^*\n]*?)\*(?=[\s).,;:!?”"]|$)/gm,"$1<u>$2</u>").replace(/\\([*_#\-.()[\]>])/g,"$1").replace(/[ \t]+$/gm,"").replace(/\n{3,}/g,"\n\n").trim();
+const MD_ROT=[["sub","subassunto|sub-assunto|subtema|subtopico|topico(?: do edital)?"],["ass","assunto|tema"],["mat","materia|disciplina"],["base","texto[- ]base|texto de apoio|texto"],["enun","enunciado|comando|pergunta"],["alts","alternativas|opcoes"],
+  ["gab","gabarito(?: oficial| final| correto| definitivo)?|resposta(?: correta| certa)?|alternativa correta|letra correta"],["com","comentarios?(?: do gabarito| do professor| da questao)?|gabarito comentado|justificativas?|explicacao|resolucao"],
+  ["fonte","fonte(?: legal)?|base legal|fundamentacao(?: legal)?|fundamento(?: legal)?|referencia(?: legal)?|legislacao"],["val","validade|vence em"],["par","veredito|parecer(?:es)?(?: das ias| da juiza)?|avaliac(?:ao|oes)(?: das ias)?|status|situacao|juiza?|ressalvas?|revis(?:ao|oes|ores)(?: das ias)?|observac(?:ao|oes)|decisao(?: final)?|revisada por|resolucao as cegas"],
+  ["_","dificuldade|nivel|estilo|concurso|cargo|rotulo|tipo|data|modelo|gerada por|formato"],["id","id"],["ban","banca"]].map(([k,r])=>[k,new RegExp("^(?:"+r+")(?:\\s*\\([^)]*\\))?\\s*(?::|[–—]|-\\s|$)")]);
+function lerMD(txt){
+  const out=[],ctx={mat:"",ass:"",sub:"",sec:""},globais={};let q=null,cur=null,nivQ=9;
+  const linhas=String(txt||"").replace(/^\uFEFF/,"").replace(/\r\n?/g,"\n").split("\n");
+  const limpa=l=>l.replace(/^\s*(?:>\s*)*/,"").replace(/^#{1,6}\s*/,"").replace(/^[-*+•]\s+/,"");
+  const puro=l=>limpa(l).replace(/\*\*|__|`/g,"").replace(/^[^\p{L}\p{N}(]+/u,"").trim();
+  const reQ=/^quest[aã]o\s*(?:n[.ºo°]*\s*)?#?\s*(\d+)(?:\s*\/\s*\d+|\s+de\s+\d+)?\s*(?:$|[:.\-–—)|(\]·]\s*(.*)$)/i;
+  const temAlts=linhas.some(l=>/^alternativas:?$/i.test(puro(l)));const temQ=linhas.some(l=>reQ.test(puro(l)));let ult=0;
+  const nova=(n,resto,l,niv)=>{q={num:n,tit:resto||"",mat:ctx.mat,ass:ctx.ass,sub:ctx.sub,sec:ctx.sec,base:"",enun:"",alt:{},gab:"",com:"",fonte:"",val:"",par:"",marca:"",id:"",ban:"",x:0,av:0,raw:[l]};out.push(q);cur="enun";ult=n;nivQ=niv};
+  for(const l of linhas){
+    const p=puro(l),h=(l.match(/^\s*(#{1,6})\s/)||[,""])[1].length;let m;
+    if(temQ?(m=p.match(reQ)):((m=p.match(/^(\d{1,3})\s*[.)\-–]\s+(.*)$/))&&+m[1]===ult+1&&(!q||Object.keys(q.alt).length>=2))){nova(+m[1],(m[2]||"").replace(/\)$/,"").trim(),l,h||7);continue}
+    if(/^\s*(?:-{3,}|\*{3,}|_{3,}|={3,})\s*$/.test(l)||/^\s*```/.test(l)){if(q)q.raw.push(l);continue}
+    const np=semAc(p);let rot=null,val="";
+    for(const [k,r] of MD_ROT){const x=np.match(r);if(x&&p.length===np.length){rot=k;val=p.slice(x[0].length).trim();break}}
+    if(h&&h<nivQ&&rot!=="gab"){ // título acima das questões: vale para as próximas
+      if(["mat","ass","sub"].includes(rot)){ctx[rot]=val;if(rot==="mat")ctx.ass=ctx.sub="";if(rot==="ass")ctx.sub=""}else if(!rot||rot==="par")ctx.sec=p;
+      if(q){q=null;cur=null}continue}
+    if(!q){if(["mat","ass","sub"].includes(rot))ctx[rot]=val;else if(rot==="gab")cur="gabG";
+      if(cur==="gabG")for(const x of p.matchAll(/(\d{1,3})\s*[-–.:)=|]\s*([A-E])\b/g))globais[+x[1]]=x[2];continue}
+    q.raw.push(l);
+    const nA=Object.keys(q.alt).length,prox=L[nA];
+    if(prox&&cur!=="com"&&cur!=="par"&&(!q.x||!temAlts||q.av)&&(m=limpa(l).match(/^\s*(\[[ xX]\]\s*)?(?:✅|✔️?|☑️?)?\s*(?:\*\*|__)?\s*\(?([A-Ea-e])(?:\s*\)|\.(?=\s|\*)|\s*[:–—](?=\s|\*)|\s+-(?=\s))\s*(?:\*\*|__)?\s*(.*)$/))&&m[2].toUpperCase()===prox){
+      let t=m[3];const neg=/^\s*(?:\[[ xX]\]\s*)?(?:\*\*|__)/.test(limpa(l))&&/(?:\*\*|__)\s*$/.test(t);if(neg&&((t.match(/\*\*|__/g)||[]).length%2))t=t.replace(/(?:\*\*|__)\s*$/,"");
+      if(/✅|✔|☑/.test(l)||/^\[[xX]\]/.test(m[1]||"")||/\((?:correta|gabarito)\)|\[correta\]/i.test(t))q.marca+=prox;
+      q.alt[prox]=t.replace(/✅|✔️?|☑️?/g,"").replace(/\*{0,2}[([](?:correta|gabarito)[)\]]\*{0,2}/ig,"").trim();cur="alt"+prox;continue}
+    if(cur==="com"&&!["gab","fonte","com"].includes(rot))rot=null;
+    if(rot==="gab"&&q.gab&&cur==="com")rot=null;
+    if(q.x&&!nA&&!q.av&&!["alts","gab"].includes(rot))rot=null;
+    if(rot==="id"||rot==="ban"){if(!q[rot])q[rot]=val;continue}
+    if(rot==="enun")q.x=1;
+    if(rot==="fonte"&&(cur==="base"||cur==="enun")&&!nA&&!q.gab)rot=null;
+    if((rot==="base"||rot==="enun")&&nA)rot=null;
+    if(["mat","ass","sub"].includes(rot)&&(!val||cur==="com"||(cur==="base"&&q.base)))rot=null;
+    if(rot==="par"&&!nA&&cur==="base")rot=null;
+    if(rot==="_"){if(nA||!q.enun)continue;rot=null}
+    if(rot){
+      if(rot==="alts"){q.av=1;cur="enun";continue}
+      if(rot==="par"){q.par+=(q.par?"\n":"")+p;cur="par";continue}
+      const sep=(np.match(MD_ROT.find(z=>z[0]===rot)[1])[0].trim().slice(-1)),ln=limpa(l),ps=sep==="-"?ln.indexOf("- "):ln.indexOf(sep),v=val?ln.slice(ps+1).replace(/^\s*(?:\*\*|__)?\s*/,""):"";
+      if(rot==="mat"||rot==="ass"||rot==="sub"){q[rot]=val==="-"?"":val;continue}
+      q[rot]+=(q[rot]?"\n":"")+v;cur=rot;continue}
+    if(/^quest(ão|ao) in[eé]dita/i.test(p))continue;
+    const t=limpa(l)===l.trim()||h?limpa(l):l.replace(/^\s*(?:>\s*)+/,"");
+    if(cur&&cur.startsWith("alt")){const k=cur.slice(3);if(l.trim())q.alt[k]+=(q.alt[k]?"\n":"")+t.trim();else cur=k==="E"?"resto":cur}
+    else if(cur==="resto"){if(l.trim()){q.com+=(q.com?"\n":"")+t}}
+    else if(cur)q[cur]+=(q[cur]?"\n":"")+t;
+  }
+  return out.map((x,i)=>{
+    const g0=x.gab.replace(/\*\*|__|`/g,"").trim(),pares=[...g0.matchAll(/(\d{1,3})\s*[-–.:)=|]\s*([A-E])\b/g)];
+    if(pares.length>1){pares.forEach(p=>globais[+p[1]]=p[2]);x.gab=""}
+    else{const m=g0.match(/^\W*(?:letra|alternativa|op[cç][aã]o)?\s*\(?([A-Ea-e])\)?(?=$|[\s).,:;–—-])(?!\s+(?:alternativa|resposta|op[cç]))/i)||g0.match(/(?:letra|alternativa|é)\s+\(?([A-E])\b/);
+      const resto=m?g0.slice(m.index+m[0].length).replace(/^[\s).,:;–—-]+/,""):"";if(resto.length>12)x.com=resto+(x.com?"\n"+x.com:"");x.gab=m?m[1].toUpperCase():""}
+    return x}).map((x,i)=>{
+    if(!x.gab)x.gab=globais[x.num]||(x.marca.length===1?x.marca:"");
+    let en=mdTxt(x.enun),tit=x.tit.replace(/\*\*|__/g,"").trim();if(!en&&tit){en=mdTxt(tit);tit=""}
+    const alt={};for(const l of L)if(x.alt[l]!=null)alt[l]=mdTxt(x.alt[l]);
+    const v=(x.val.match(/(\d{4})-(\d\d)-(\d\d)/)||[]).slice(1),b=(x.val.match(/(\d\d)\/(\d\d)\/(\d{4})/)||[]).slice(1);
+    return{num:x.num,tit,mat:x.mat,ass:x.ass,sub:x.sub,sec:x.sec,base:mdTxt(x.base),enun:en,alt,gab:x.gab,marca:x.marca,com:mdTxt(x.com).replace(/<\/?u>/g,""),fonte:mdTxt(x.fonte).replace(/<[^>]+>/g,""),val:v.length?v.join("-"):b.length?b.reverse().join("-"):"",par:x.par.replace(/\*\*|__/g,"").trim(),raw:x.raw.join("\n").trim(),id:x.id,ban:x.ban,dec:"",n:null,certo:false,sim:null}});
+}
+const SB='https://tqnvixqprhgtfhvcdjcy.supabase.co', CH='sb_publishable_T1rgygsw-QLkh0EmSWhXCA_auabgAiB'; // chave pública; quem protege é o login de professor
+const rt=s=>esc(s).replace(/&lt;(\/?)(u|b|i|strong|em|sup|sub)&gt;/gi,'<$1$2>');
+const falha=m=>{const e=new Error(m);return e};
+let ses=store.get('sb',null),T=[],trilhas=[],trilha=null,bancas=[],geradas=null,Q=[],nome='',ocup=false,trocar=false,rodada=0;
+const guarda=()=>store.set('env',{nome,trilha:trilha&&trilha.trilha,Q});
+const guardaSes=d=>{ses=d?{t:d.access_token,r:d.refresh_token,ate:Date.now()+(d.expires_in-60)*1000,email:d.user&&d.user.email}:null;if(ses)store.set('sb',ses);else try{localStorage.removeItem('rc_sb')}catch(e){}};
+async function pede(url,o){let r;try{r=await fetch(SB+url,o)}catch(e){throw falha('Sem conexão com o banco. Confira a internet e tente de novo.')}
+  const t=await r.text();let d=null;try{d=t?JSON.parse(t):null}catch(e){}if(!r.ok){const e=falha((d&&(d.msg||d.message||d.error_description))||'O banco respondeu com erro '+r.status);e.status=r.status;throw e}return d}
+async function entrar(email,senha){
+  let d;try{d=await pede('/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:CH,'Content-Type':'application/json'},body:JSON.stringify({email,password:senha})})}
+  catch(e){throw /invalid login/i.test(e.message)?falha('E-mail ou senha incorretos.'):e}
+  guardaSes(d);if(await api('/rpc/e_professor',{method:'POST',body:'{}'})!==true){guardaSes(null);throw falha('Esta conta não é de professor. Só professor envia questões.')}
+}
+let renova=null;
+async function api(url,o={},de2){
+  if(!ses)throw falha('Entre com a conta de professor.');
+  if(de2||Date.now()>ses.ate){renova=renova||pede('/auth/v1/token?grant_type=refresh_token',{method:'POST',headers:{apikey:CH,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:ses.r})}).then(guardaSes).finally(()=>renova=null);
+    try{await renova}catch(e){if(e.status&&e.status<500){guardaSes(null);conta();throw falha('Seu acesso venceu. Entre de novo; suas decisões estão guardadas.')}throw e}}
+  try{return await pede('/rest/v1'+url,{...o,headers:{apikey:CH,Authorization:'Bearer '+ses.t,'Content-Type':'application/json',...(o.headers||{})}})}
+  catch(e){if(e.status===401&&!de2)return api(url,o,true);throw e}
+}
+async function tudo(url){const out=[];for(let i=0;;i+=1000){const r=await api(url+(url.includes('?')?'&':'?')+'limit=1000&offset='+i);out.push(...r);if(r.length<1000)return out}}
+const acharSub=n=>T.find(x=>x.n===n)||null;
+const igual=s=>String(s||'').replace(/\s+/g,' ').trim().toLowerCase();
+/* semelhança por trigramas, como a do banco */
+const tri=s=>{const o=new Set();(semAc(String(s).replace(/<[^>]+>/g,' ')).match(/[a-z0-9]+/g)||[]).forEach(w=>{w='  '+w+' ';for(let i=0;i<w.length-2;i++)o.add(w.substr(i,3))});return o};
+const parec=(a,b)=>{let c=0;const [p,g]=a.size<b.size?[a,b]:[b,a];for(const x of p)if(g.has(x))c++;return c/(a.size+b.size-c||1)};
+const chTema=q=>(trilha?trilha.trilha:'')+'|'+chave(q.ass)+'|'+chave(q.sub);
+function acharTema(q){
+  const s=chave(q.sub),a=chave(q.ass),memo=store.get('temas',{})[chTema(q)];q.n=null;q.certo=false;
+  if(memo&&acharSub(memo)){q.n=memo;q.certo=true;return}
+  const ex=T.filter(x=>s&&x.cs===s),ex2=ex.filter(x=>x.ca===a);
+  if(ex2.length===1||ex.length===1){q.n=(ex2[0]||ex[0]).n;q.certo=true;return}
+  let U=T;const f=T.filter(x=>a&&(x.ca===a||x.cs===a));if(f.length){U=f;if(f.length===1){q.n=f[0].n;q.certo=true;return}}
+  const pal=t=>new Set(t.split(' ').filter(w=>w.length>3)),P=pal(s+' '+a);if(!P.size)return;let mel=null,mp=0;
+  for(const x of U){const w=pal(x.cs+' '+x.ca),c=[...w].filter(z=>P.has(z)).length,p=c?2*c/(w.size+P.size):0;if(p>mp){mp=p;mel=x}}
+  if(mel&&mp>=.34)q.n=mel.n;
+}
+const enunFinal=q=>(q.base?q.base+'\n\n':'')+q.enun;
+const bancaId=q=>{const b=chave(q.ban),x=b&&bancas.find(z=>chave(z.nome)===b);return x?x.id:b&&b!=='sem banca'?0:trilha.banca_id};
+function checar(q){
+  const e=[],w=[],n=L.filter(l=>q.alt[l]).length;
+  if(q.enun.length<15)e.push('Enunciado vazio ou curto demais');
+  if(n<5)e.push('O banco pede 5 alternativas (A a E) e encontrei '+n);
+  const v=L.map(l=>igual(q.alt[l])).filter(Boolean);if(new Set(v).size<v.length)e.push('Há duas alternativas iguais');
+  if(!q.gab)e.push('Sem gabarito');else if(q.marca&&q.marca!==q.gab)e.push('O gabarito diz '+q.gab+', mas a alternativa marcada como correta é '+q.marca);
+  if(!q.n)e.push('Escolha o subassunto do edital');else if(!q.certo)w.push('Subassunto sugerido pelo nome: confira');
+  if(!bancaId(q))e.push('A banca '+q.ban+' não está cadastrada no banco de questões');
+  if(!q.com)w.push('Sem comentário');const t=acharSub(q.n);
+  if(!q.fonte&&t&&/direito|legisla|igualdade|penal|estatuto/i.test(t.m))w.push('Sem fundamento legal');
+  if(!q.base&&q.enun.length<350&&/(texto (acima|abaixo|a seguir|anterior|apresentado)|(de acordo com|segundo|conforme|com base n)[oa]? ?o? texto)/i.test(q.enun))w.push('Parece depender de um texto que não está junto');
+  if(/negrito|it[aá]lico/i.test(q.enun))w.push('Destaque em negrito ou itálico vira sublinhado: ajuste o enunciado');
+  if(/com ressalvas:/i.test(q.par))w.push('Alguma IA não aprovou: veja o parecer');
+  if(q.rep)e.push('Já está no banco (#'+q.rep+')');else if(q.sim>=.6)w.push('Muito parecida com outra do banco ('+Math.round(q.sim*100)+'%)');
+  if(q.dup)e.push('Repetida neste arquivo (igual à questão '+q.dup+')');
+  return{e,w};
+}
+const st=(t,k)=>{$('envSt').textContent=t;$('envSt').className='st '+(k||'')};
+const est=(t,k)=>{const s=$('envEst');if(s){s.textContent=t;s.className='st '+(k||'')}};
+
+abrirEnvio=async function(){
+  if(!conta()||ocup)return;
+  if(T.length)return desenha();
+  st('Carregando o edital…');
+  try{
+    [trilhas,bancas]=await Promise.all([api('/gq_concursos?select=trilha,nome,cargo,banca_id&order=criado_em'),api('/bancas?select=id,nome')]);
+    if(!trilhas.length)throw falha('Nenhum concurso cadastrado no Gerador de Questões.');
+    const s=store.get('env',null);trilha=trilhas.find(x=>x.trilha===(s&&s.trilha||store.get('envTrilha','')))||trilhas[0];
+    await edital();if(s&&Array.isArray(s.Q)&&s.Q.length){Q=s.Q;nome=s.nome}
+    st(Q.length?Q.length+' questões de '+nome+', do jeito que você deixou.':'');desenha();conferir();
+  }catch(e){T=[];st(e.message,'err')}
+};
+async function edital(){
+  const a=await tudo('/c3_assuntos?select=id,materia,assunto,c3_sub(n,subassunto,ordem)&order=ordem&trilha=eq.'+encodeURIComponent(trilha.trilha)),lim=x=>String(x||'').replace(/^[0-9.]+\s*/,'');
+  T=a.flatMap(x=>(x.c3_sub||[]).sort((p,q)=>p.ordem-q.ordem).map(y=>({n:y.n,s:y.subassunto,a:lim(x.assunto),m:x.materia,aid:x.id,cs:chave(y.subassunto),ca:chave(x.assunto)})));
+  $('envTrilha').innerHTML=trilhas.length>1?'<label for="envSel">Concurso</label><select id="envSel">'+trilhas.map(t=>`<option value="${esc(t.trilha)}"${t===trilha?' selected':''}>${esc(t.nome+' · '+(t.cargo||''))}</option>`).join('')+'</select>':`<p class="mut">Concurso: <b>${esc(trilha.nome)} · ${esc(trilha.cargo||'')}</b></p>`;
+  if($('envSel'))$('envSel').onchange=async e=>{trilha=trilhas.find(t=>t.trilha===e.target.value);store.set('envTrilha',trilha.trilha);try{await edital();Q.forEach(q=>{q.dec='';q.sim=null;acharTema(q)});guarda();desenha();conferir()}catch(x){st(x.message,'err')}};
+}
+function conta(){
+  $('envCorpo').hidden=!ses;
+  if(ses){$('envConta').innerHTML=`<p class="mut">Conectado como <b>${esc(ses.email||'professor')}</b> <button class="lk" id="envSair">Sair</button></p>`;$('envSair').onclick=()=>{if(ocup)return;pede('/auth/v1/logout?scope=local',{method:'POST',headers:{apikey:CH,Authorization:'Bearer '+ses.t}}).catch(()=>{});guardaSes(null);T=[];geradas=null;conta()};return true}
+  $('envConta').innerHTML='<form id="envForm" class="card"><b>Entre com sua conta de professor</b><p class="mut" style="margin:4px 0 0">É o mesmo e-mail e senha do app Rota da Aprovação. A senha não fica guardada.</p><label for="envMail">E-mail</label><input id="envMail" type="email" autocomplete="username" required><label for="envSenha">Senha</label><input id="envSenha" type="password" autocomplete="current-password" required><div class="row"><button class="pri">Entrar</button><span class="st" id="envLog" role="status"></span></div></form>';
+  $('envForm').onsubmit=async e=>{e.preventDefault();const s=$('envLog'),b=e.target.querySelector('button');b.disabled=true;s.className='st';s.textContent='Entrando…';
+    try{await entrar($('envMail').value.trim(),$('envSenha').value);abrirEnvio()}catch(x){s.textContent=x.message;s.className='st err';b.disabled=false}};
+  return false;
+}
+$('envFile').onchange=async e=>{const fs=[...e.target.files];if(!fs.length)return;try{const t=await Promise.all(fs.map(f=>f.text()));receber(t,fs.map(f=>f.name).join(', '))}catch(x){st('Não consegui abrir o arquivo.','err')}e.target.value=''};
+$('envLer').onclick=()=>receber([$('envTxt').value],'texto colado');
+function receber(tx,nm){
+  if(ocup)return;if(!T.length){st('O edital ainda não carregou. Espere um pouco e tente de novo.','err');return}
+  const N=tx.flatMap(lerMD);if(!N.length){st('Não encontrei questões neste arquivo. Use o .md baixado na aba Acervo.','err');return}
+  if(Q.some(q=>q.dec)&&!trocar){trocar=true;st('Há decisões ainda não enviadas. Escolha o arquivo de novo para trocar e perder essas marcações.','err');return}
+  trocar=false;$('envFeito').innerHTML='';N.forEach(acharTema);Q=N;nome=nm;guarda();st(Q.length+' questões lidas de '+nome+'.','ok');desenha();conferir();
+}
+function cartao(q,i){
+  const {e,w}=checar(q),t=acharSub(q.n);
+  return `<div class="card ${q.dec}" data-i="${i}"><div class="cab"><b>Questão ${esc(q.num)}</b><span class="st ${q.dec==='s'?'ok':q.dec==='n'?'err':''}">${q.dec==='s'?'Aprovada por você':q.dec==='n'?'Reprovada: não será enviada':'Aguardando você'}</span></div>
+  <div class="mut">${t?esc(t.m)+' › '+esc(t.a)+' › <b>'+esc(t.s)+'</b>':'Sem subassunto. No arquivo: '+esc([q.ass,q.sub].filter(Boolean).join(' › ')||'não informado')}<button class="lk" data-e="tema">Trocar</button></div><div data-tema></div>
+  ${e.map(x=>`<div class="av e">✕ ${esc(x)}</div>`).join('')}${w.map(x=>`<div class="av w">! ${esc(x)}</div>`).join('')}
+  ${q.base?`<div class="tx mut">${rt(q.base)}</div>`:''}<div class="tx">${rt(q.enun)}</div>
+  ${L.filter(l=>q.alt[l]!=null).map(l=>`<div class="alt${l===q.gab?' g':''}">(${l}) ${rt(q.alt[l])}</div>`).join('')}
+  <div class="cm"><b>Gabarito ${esc(q.gab||'?')}.</b> ${rt(q.com)}${q.fonte?'\n<span class="mut">Fundamento: '+esc(q.fonte)+'</span>':''}</div>
+  ${q.par?`<details><summary class="mut" style="cursor:pointer">Parecer das IAs</summary><div class="mut" style="white-space:pre-line">${esc(q.par)}</div></details>`:''}
+  <div data-ed></div><div class="row"><button class="pri" data-e="s"${e.length?' disabled':''}>${q.dec==='s'?'Desmarcar':'Aprovar'}</button><button data-e="n">${q.dec==='n'?'Desfazer':'Reprovar'}</button><button data-e="ed">Corrigir</button></div></div>`;
+}
+function resumo2(){
+  const ok=Q.filter(q=>q.dec==='s'&&!checar(q).e.length).length,nao=Q.filter(q=>q.dec==='n').length,er=Q.filter(q=>q.dec!=='n'&&checar(q).e.length).length,b=$('envRes'),v=$('envEst'),vt=v?v.textContent:'',vk=v?v.className:'st';
+  b.hidden=!Q.length;b.innerHTML=`<div class="cab"><span><b>${ok} aprovadas · ${nao} reprovadas · ${Q.length-ok-nao} aguardando</b>${er?`<br><span class="av e">${er} com problema</span>`:''}</span><button class="pri" id="envGo"${ok&&!ocup?'':' disabled'}>Enviar aprovadas (${ok})</button></div><div id="envConf"></div><span class="${vk}" id="envEst" role="status">${esc(vt)}</span>`;
+  $('envGo').onclick=()=>{$('envConf').innerHTML=`<div class="note"><b>Enviar ${ok} para o Supabase?</b><br>O aluno só vê depois que você publicar em “Revisar geradas”, no Gerador de Questões.<div class="row" style="margin-top:8px"><button class="pri" id="envSim">Sim, enviar</button><button id="envNao">Cancelar</button></div></div>`;$('envSim').onclick=enviar;$('envNao').onclick=()=>$('envConf').innerHTML=''};
+}
+function desenha(){$('envLista').innerHTML=Q.map(cartao).join('');resumo2()}
+const cardDe=i=>$('envLista').querySelector('[data-i="'+i+'"]');
+function troca(i){const d=cardDe(i);if(d)d.outerHTML=cartao(Q[i],i)}
+$('envLista').onclick=ev=>{
+  const b=ev.target.closest('[data-e]');if(!b||ocup)return;const d=b.closest('.card'),i=+d.dataset.i,q=Q[i],a=b.dataset.e;
+  if(a==='s'||a==='n'){q.dec=q.dec===a?'':a;troca(i);guarda();resumo2()}
+  else if(a==='tema'){const t=d.querySelector('[data-tema]');if(t.firstChild){t.innerHTML='';return}
+    const g={};T.forEach(x=>(g[x.m+' › '+x.a]=g[x.m+' › '+x.a]||[]).push(x));
+    t.innerHTML=`<label for="envS${i}">Subassunto do edital</label><select id="envS${i}"><option value="">Escolha</option>${Object.entries(g).map(([k,l])=>`<optgroup label="${esc(k)}">${l.map(x=>`<option value="${x.n}"${x.n===q.n?' selected':''}>${esc(x.s)}</option>`).join('')}</optgroup>`).join('')}</select><small>Vale também para as outras questões deste arquivo com o mesmo tópico.</small>`;
+    t.querySelector('select').onchange=e=>{const n=+e.target.value||null;if(!n)return;const k=chTema(q),m=store.get('temas',{});if(chave(q.ass+q.sub)){m[k]=n;store.set('temas',m)}
+      Q.forEach((z,j)=>{if(z===q||(chave(q.ass+q.sub)&&chTema(z)===k&&!z.dec)){z.n=n;z.certo=true;z.sim=null;troca(j)}});guarda();resumo2();conferir()}}
+  else if(a==='ed'){const t=d.querySelector('[data-ed]');if(t.firstChild){t.innerHTML='';return}
+    t.innerHTML=`<label for="envT${i}">Texto da questão, como está no arquivo</label><textarea id="envT${i}" style="min-height:320px">${esc(q.raw)}</textarea><div class="row" style="margin-top:8px"><button class="pri" data-sv>Salvar correção</button><span class="st err"></span></div>`;
+    t.querySelector('[data-sv]').onclick=()=>{const r=lerMD(t.querySelector('textarea').value);if(r.length!==1){t.querySelector('.st').textContent='Mantenha uma única linha “Questão '+q.num+'” no começo.';return}
+      const x=r[0];for(const k of ['ass','sub','id','ban'])if(!x[k])x[k]=q[k];if(chTema(x)===chTema(q)&&q.n){x.n=q.n;x.certo=q.certo}else acharTema(x);Q[i]=x;troca(i);guarda();resumo2();conferir()}}
+};
+async function conferir(){
+  const meu=++rodada,lista=Q,antes=Q.map(q=>JSON.stringify(checar(q)));
+  const ch=Q.map(q=>igual(enunFinal(q)));Q.forEach((q,i)=>{const j=ch.indexOf(ch[i]);q.dup=j<i?Q[j].num:0});
+  try{if(Q.length){est('Procurando repetidas no banco…');
+    if(!geradas)geradas=(await tudo('/questoes_geradas?select=id,enunciado&status=neq.reprovada&order=id')).map(g=>({id:g.id,e:igual(g.enunciado),t:tri(g.enunciado)}));
+    const ex=new Map(geradas.map(g=>[g.e,g.id])),por={};Q.forEach((q,i)=>{q.rep=ex.get(ch[i])||0;if(q.sim==null&&q.n)(por[acharSub(q.n).aid]=por[acharSub(q.n).aid]||[]).push(q)});
+    for(const [aid,qs] of Object.entries(por)){const a=await api('/rpc/gq_assunto_banco',{method:'POST',body:JSON.stringify({p_c3:+aid})});
+      const b=(await tudo('/questoes?select=enunciado&order=id&assunto_id=eq.'+(+a))).map(x=>tri(x.enunciado));if(meu!==rodada)return;
+      for(const q of qs){const t=tri(enunFinal(q));let m=0;for(const x of b)m=Math.max(m,parec(t,x));for(const g of geradas)m=Math.max(m,parec(t,g.t));q.sim=m;await new Promise(r=>setTimeout(r))}}
+    if(meu!==rodada)return;est('')}}
+  catch(e){if(meu===rodada)est('Não consegui procurar repetidas: '+e.message,'err')}
+  if(meu!==rodada||lista!==Q)return;
+  Q.forEach((q,i)=>{const d=cardDe(i);if(d&&JSON.stringify(checar(q))!==antes[i]&&!d.querySelector('textarea,select'))troca(i)});guarda();if(!$('envConf').firstChild)resumo2();
+}
+async function enviar(){
+  if(ocup)return;ocup=true;rodada++;resumo2();$('envConf').innerHTML='';
+  const env=Q.filter(q=>q.dec==='s'&&!checar(q).e.length);let feitas=0,jaTinha=0,erro='';
+  try{
+    est('Preparando…');
+    const ex=new Map((await tudo('/questoes_geradas?select=id,enunciado&status=neq.reprovada&order=id')).map(g=>[igual(g.enunciado),g.id]));
+    const mapa={};for(const a of new Set(env.map(q=>acharSub(q.n).aid)))mapa[a]=await api('/rpc/gq_assunto_banco',{method:'POST',body:JSON.stringify({p_c3:a})});
+    const mats=Object.fromEntries((await api('/assuntos?select=id,materia_id&id=in.('+Object.values(mapa).join(',')+')')).map(x=>[x.id,x.materia_id]));
+    for(let i=0;i<env.length;i+=20){const lote=env.slice(i,i+20),novas=lote.filter(q=>!ex.has(igual(enunFinal(q))));est('Enviando '+Math.min(i+20,env.length)+' de '+env.length+'…');
+      if(novas.length){const r=await api('/questoes_geradas?select=id,enunciado',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(novas.map(q=>{const a=mapa[acharSub(q.n).aid];return{
+        tipo:q.val?'atualidade':'nova',banca_id:bancaId(q),materia_id:mats[a],assunto_id:a,enunciado:enunFinal(q),alternativas:q.alt,gabarito:q.gab,comentario:q.com,fonte:q.fonte,validade:q.val||null,similaridade:q.sim,c3_sub_n:q.n,status:'rascunho',
+        conferencia:{status:'aprovada_professor',origem:'revisao-em-cadeia',id:q.id,arquivo:nome,parecer:q.par,data:diaLocal()}}}))});
+        r.forEach(x=>ex.set(igual(x.enunciado),x.id))}
+      lote.forEach(q=>{if(ex.has(igual(enunFinal(q)))){q.foi=true;novas.includes(q)?feitas++:jaTinha++}});
+      const ids=new Set(lote.filter(q=>q.foi&&q.id).map(q=>q.id));acervo.forEach(x=>{if(ids.has(x.id))x.exportada=true});salvarAcervo();
+      if(lote.some(q=>!q.foi))throw falha('O banco não confirmou todas. As que faltam continuam aqui.')}
+  }catch(e){erro=e.message}
+  Q=Q.filter(q=>!q.foi&&(erro||q.dec!=='n'));geradas=null;ocup=false;guarda();desenha();
+  if(feitas||jaTinha){st('');$('envFeito').innerHTML=`<div class="meta"><b>${feitas} ${feitas===1?'questão enviada e confirmada':'questões enviadas e confirmadas'} no banco.</b><br>${jaTinha?jaTinha+' já estavam lá. ':''}${Q.length?'Ainda há '+Q.length+' nesta lista. ':''}Para liberar aos alunos, publique em “Revisar geradas”, no Gerador de Questões.</div>`}
+  est(erro,'err');if(!erro)conferir();
+}
+
+}
+
 /* Mostra a última execução salva */
 const ult = store.get('ultimo', null);
 if (ult) { $('execTitulo').textContent = 'Última execução: ' + ult.quando; chips(ult.status); renderResultado(ult, ult.modo); }
